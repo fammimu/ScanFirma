@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="theme-color" content="#0f766e">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Scanfirma">
+  <title>Scanfirma</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute">
+    <defs>
+      <symbol id="i-camera" viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><circle cx="12" cy="13" r="3.5" fill="none" stroke="currentColor" stroke-width="1.8"/></symbol>
+      <symbol id="i-image" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="9" cy="10" r="1.6" fill="currentColor"/><path d="M5 18l5-5 3 3 2-2 4 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+      <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+      <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="i-flash" viewBox="0 0 24 24"><path d="M13 3L5 14h6l-1 7 8-11h-6z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+      <symbol id="i-crop" viewBox="0 0 24 24"><path d="M6 3v15h15M3 6h15v15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+      <symbol id="i-rotate" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+      <symbol id="i-export" viewBox="0 0 24 24"><path d="M12 15V3M7 8l5-5 5 5M5 14v6h14v-6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12l5 5 9-10" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="i-auto" viewBox="0 0 24 24"><path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M9 15l3-7 3 7M10.2 12.5h3.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+      <symbol id="i-full" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="1" fill="none" stroke="currentColor" stroke-width="1.8" stroke-dasharray="3 2"/></symbol>
+      <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="16" cy="7" r="2" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="10" cy="17" r="2" fill="none" stroke="currentColor" stroke-width="1.8"/></symbol>
+      <symbol id="i-left" viewBox="0 0 24 24"><path d="M14 6l-6 6 6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+      <symbol id="i-right" viewBox="0 0 24 24"><path d="M10 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+          <symbol id="i-pen" viewBox="0 0 24 24"><path d="M3 17c2-1 3-6 5-6s0 5 2 5 2-4 4-4 1 3 3 3 2-1 4-1M3 21h18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></symbol>
+    </defs>
+  </svg>
+
+  <!-- HOME: scansioni + documenti da firmare -->
+  <section id="view-home" class="view active" data-app="scan" data-tab="scan">
+    <header class="appbar">
+      <div class="brand"><img src="icons/icon-192.png" alt=""><span>Scanfirma</span></div>
+      <span id="cv-status" class="pill">Motore in caricamento</span>
+      <button id="btnSettings" class="icon-btn plain" aria-label="Impostazioni"><svg><use href="#i-gear"/></svg></button>
+    </header>
+    <div class="home-tabs">
+      <button class="home-tab on" data-tab="scan">Scansioni</button>
+      <button class="home-tab" data-tab="sign">Da firmare</button>
+    </div>
+
+    <main class="home-main" id="tab-scan">
+      <div id="doc-list" class="doc-grid"></div>
+      <div id="empty" class="scan-empty">
+        <h2>Nessuna scansione</h2>
+        <p>Inquadra un foglio con la fotocamera o importa una foto dalla galleria. Tutto resta sul dispositivo.</p>
+      </div>
+    </main>
+
+    <main class="home-main fm" id="tab-sign">
+      <div class="search"><input id="q" type="search" placeholder="Cerca documenti"></div>
+      <div class="seg" id="filt"><button data-f="all" class="on">Tutti</button><button data-f="draft">Bozze</button><button data-f="done">Completati</button></div>
+      <div id="docList"></div>
+    </main>
+
+    <div class="home-actions">
+      <button id="btn-import" class="btn-secondary"><svg><use href="#i-image"/></svg>Importa</button>
+      <button id="btn-scan" class="btn-primary"><svg><use href="#i-camera"/></svg>Scansiona</button>
+    </div>
+    <input id="file-input" type="file" accept="image/*" multiple hidden>
+    <input id="capture-input" type="file" accept="image/*" capture="environment" hidden>
+    <input type="file" id="fPick" accept="application/pdf,image/*,.pdf" multiple hidden>
+  </section>
+
+  <!-- FOTOCAMERA -->
+  <section id="view-camera" class="view dark" data-app="scan">
+    <div class="cam-stage">
+      <video id="video" playsinline muted autoplay></video>
+      <canvas id="overlay"></canvas>
+      <div id="cam-hint" class="cam-hint">Inquadra il documento</div>
+    </div>
+    <div class="cam-top">
+      <button id="cam-close" class="icon-btn" aria-label="Chiudi"><svg><use href="#i-close"/></svg></button>
+      <div class="seg">
+        <button id="mode-single" class="seg-btn on">Singola</button>
+        <button id="mode-batch" class="seg-btn">Multipla</button>
+      </div>
+      <button id="cam-auto" class="icon-btn" aria-label="Scatto automatico" title="Scatto automatico"><svg><use href="#i-auto"/></svg></button>
+      <button id="cam-torch" class="icon-btn" aria-label="Flash" hidden><svg><use href="#i-flash"/></svg></button>
+    </div>
+    <div class="cam-bottom">
+      <button id="cam-gallery" class="icon-btn big" aria-label="Galleria"><svg><use href="#i-image"/></svg></button>
+      <button id="shutter" class="shutter" aria-label="Scatta"><span></span></button>
+      <button id="cam-done" class="cam-done" aria-label="Fine" disabled>
+        <img id="cam-thumb" alt="">
+        <b id="cam-count">0</b>
+      </button>
+    </div>
+    <canvas id="grab" hidden></canvas>
+  </section>
+
+  <!-- RITAGLIO -->
+  <section id="view-crop" class="view dark" data-app="scan">
+    <header class="bar-dark">
+      <button id="crop-cancel" class="icon-btn" aria-label="Annulla"><svg><use href="#i-back"/></svg></button>
+      <span class="bar-title">Regola i bordi</span>
+      <button id="crop-ok" class="icon-btn accent" aria-label="Conferma"><svg><use href="#i-check"/></svg></button>
+    </header>
+    <div id="crop-stage" class="crop-stage">
+      <canvas id="crop-canvas"></canvas>
+      <svg id="crop-svg"></svg>
+      <div class="handle" data-i="0"></div>
+      <div class="handle" data-i="1"></div>
+      <div class="handle" data-i="2"></div>
+      <div class="handle" data-i="3"></div>
+      <canvas id="loupe" width="120" height="120"></canvas>
+    </div>
+    <div class="crop-tools">
+      <button id="crop-auto" class="tool"><svg><use href="#i-auto"/></svg>Rileva</button>
+      <button id="crop-full" class="tool"><svg><use href="#i-full"/></svg>Tutta</button>
+      <button id="crop-rot" class="tool"><svg><use href="#i-rotate"/></svg>Ruota</button>
+    </div>
+  </section>
+
+  <!-- DOCUMENTO -->
+  <section id="view-doc" class="view" data-app="scan">
+    <header class="appbar">
+      <button id="doc-back" class="icon-btn" aria-label="Indietro"><svg><use href="#i-back"/></svg></button>
+      <input id="doc-name" class="doc-name" maxlength="80">
+      <button id="doc-export" class="btn-primary sm"><svg><use href="#i-export"/></svg>Esporta</button>
+    </header>
+    <div class="doc-preview">
+      <button id="prev-page" class="nav-btn left" aria-label="Pagina precedente"><svg><use href="#i-left"/></svg></button>
+      <img id="page-img" alt="Pagina">
+      <div id="page-busy" class="page-busy" hidden><div class="spinner"></div></div>
+      <button id="next-page" class="nav-btn right" aria-label="Pagina successiva"><svg><use href="#i-right"/></svg></button>
+      <span id="page-num" class="page-num"></span>
+    </div>
+    <div id="filters" class="filters"></div>
+    <div id="adjust" class="adjust" hidden>
+      <label>Luminosità <input id="adj-bright" type="range" min="-80" max="80" value="0"></label>
+      <label>Contrasto <input id="adj-contrast" type="range" min="-50" max="80" value="0"></label>
+    </div>
+    <div class="doc-tools">
+      <button id="t-crop" class="tool"><svg><use href="#i-crop"/></svg>Ritaglia</button>
+      <button id="t-rot" class="tool"><svg><use href="#i-rotate"/></svg>Ruota</button>
+      <button id="t-adj" class="tool"><svg><use href="#i-sliders"/></svg>Regola</button>
+      <button id="t-add" class="tool"><svg><use href="#i-plus"/></svg>Pagina</button>
+      <button id="t-sign" class="tool sign"><svg><use href="#i-pen"/></svg>Firma</button>
+      <button id="t-del" class="tool"><svg><use href="#i-trash"/></svg>Elimina</button>
+    </div>
+    <div id="strip" class="strip"></div>
+  </section>
+
+<section id="view-editor" class="view fscreen fm">
+  <header class="bar">
+    <button class="ib" id="edBack" aria-label="Indietro"><svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg></button>
+    <h1 id="edTitle"></h1>
+    <button class="ib" id="edUndo" aria-label="Annulla"><svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/></svg></button>
+    <button class="ib" id="edMenu" aria-label="Altro"><svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg></button>
+  </header>
+  <div id="pages"><div id="pagesIn"></div></div>
+  <div class="bottom">
+    <div class="zoom"><button id="zOut" aria-label="Riduci">&minus;</button><button id="zIn" aria-label="Ingrandisci">+</button></div>
+    <button class="btn pri" id="edDone">Completa</button>
+  </div>
+  <div class="tip" id="tip">Tocca un punto qualsiasi per firmare o inserire testo</div>
+</section>
+
+<!-- FIRMA: COMPLETATO -->
+<section id="view-done" class="view fscreen fm">
+  <header class="bar">
+    <button class="ib" id="dnBack" aria-label="Documenti"><svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg></button>
+    <h1>Documento firmato</h1>
+  </header>
+  <main>
+    <div class="okc"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div>
+    <h2 id="dnTitle"></h2>
+    <div class="small" id="dnDate"></div>
+    <img class="pv" id="dnPrev" alt="">
+    <div class="col">
+      <button class="btn pri" id="dnDl">Scarica PDF</button>
+      <button class="btn acc" id="dnShare">Condividi</button>
+      <button class="btn" id="dnDlH">Scarica con la cronologia</button>
+      <button class="btn" id="dnHist">Cronologia del documento</button>
+      <button class="btn" id="dnEdit">Modifica ancora</button>
+    </div>
+  </main>
+</section>
+
+  <!-- ESPORTA -->
+  <dialog id="export-dlg" class="scan-sheet">
+    <form method="dialog">
+      <h3>Esporta documento</h3>
+      <div class="field">
+        <span>Formato</span>
+        <div class="seg light">
+          <label><input type="radio" name="fmt" value="pdf" checked><span>PDF</span></label>
+          <label><input type="radio" name="fmt" value="jpeg"><span>JPEG</span></label>
+          <label><input type="radio" name="fmt" value="png"><span>PNG</span></label>
+        </div>
+      </div>
+      <div class="field" id="f-size">
+        <span>Pagina PDF</span>
+        <div class="seg light">
+          <label><input type="radio" name="size" value="a4" checked><span>A4</span></label>
+          <label><input type="radio" name="size" value="fit"><span>Adatta</span></label>
+        </div>
+      </div>
+      <div class="field" id="f-quality">
+        <span>Qualità <b id="q-val">85</b></span>
+        <input type="range" id="quality" min="50" max="100" value="85">
+      </div>
+      <div class="field">
+        <span>Pagine</span>
+        <div class="seg light">
+          <label><input type="radio" name="range" value="all" checked><span>Tutte</span></label>
+          <label><input type="radio" name="range" value="current"><span>Corrente</span></label>
+        </div>
+      </div>
+      <div class="sheet-actions">
+        <button value="cancel" class="btn-secondary">Annulla</button>
+        <button id="exp-share" value="share" class="btn-secondary">Condividi</button>
+        <button id="exp-save" value="save" class="btn-primary">Salva</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="loader" class="loader" hidden><div class="spinner"></div><p id="loader-text">Elaborazione</p></div>
+  <div id="toast" class="toast"></div>
+  <div id="modals" class="fm"></div>
+
+  <script src="vendor/pdf.min.js"></script>
+  <script src="vendor/pdf-lib.min.js"></script>
+  <script src="vendor/opencv.js" async id="cv-script"></script>
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

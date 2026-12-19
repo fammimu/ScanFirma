@@ -1,0 +1,1048 @@
+import { buildPdf } from './pdfmaker.js';
+import { $, sleep, uid, toast, busy, show, nav, bus, nativeApp, nativeSend } from './util.js';
+
+/* ============================================================
+   Utility
+   ============================================================ */
+const MAX_SRC = 4000;      // lato massimo dell'immagine originale conservata
+const MAX_OUT = 3508;      // lato massimo della pagina raddrizzata (~A4 a 300 dpi)
+
+const canvasToBlob = (c, type = 'image/jpeg', q = 0.9) => new Promise((r) => c.toBlob(r, type, q));
+const fmtStamp = (t) => new Date(t).toLocaleString('it-IT', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' });
+function defaultName() {
+  const d = new Date(); const p = (n) => String(n).padStart(2, '0');
+  return `Scansione ${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}.${p(d.getMinutes())}`;
+}
+
+/* ============================================================
+   IndexedDB
+   ============================================================ */
+const db = {
+  _db: null,
+  open() {
+    if (this._db) return Promise.resolve(this._db);
+    return new Promise((res, rej) => {
+      const r = indexedDB.open('scanfirma-scans', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('docs', { keyPath: 'id' });
+      r.onsuccess = () => { this._db = r.result; res(r.result); };
+      r.onerror = () => rej(r.error);
+    });
+  },
+  async tx(mode, fn) {
+    const d = await this.open();
+    return new Promise((res, rej) => {
+      const t = d.transaction('docs', mode);
+      const req = fn(t.objectStore('docs'));
+      t.oncomplete = () => res(req && req.result);
+      t.onerror = () => rej(t.error);
+    });
+  },
+  all() { return this.tx('readonly', (s) => s.getAll()); },
+  put(doc) { return this.tx('readwrite', (s) => s.put(doc)); },
+  del(id) { return this.tx('readwrite', (s) => s.delete(id)); }
+};
+
+/* ============================================================
+   OpenCV
+   ============================================================ */
+let cvReady = false;
+const cvWaiters = [];
+function whenCv() { return cvReady ? Promise.resolve() : new Promise((r) => cvWaiters.push(r)); }
+function initCv() {
+  const status = $('#cv-status');
+  const done = () => {
+    if (cvReady) return;
+    cvReady = true;
+    status.textContent = 'Pronto offline';
+    status.className = 'pill ok';
+    cvWaiters.splice(0).forEach((r) => r());
+  };
+  const check = () => {
+    const c = window.cv;
+    if (c && c.Mat) { done(); return true; }
+    if (c && !c.__hooked) { c.__hooked = true; c.onRuntimeInitialized = done; }
+    return false;
+  };
+  if (check()) return;
+  const t0 = Date.now();
+  const iv = setInterval(() => {
+    if (check()) clearInterval(iv);
+    else if (Date.now() - t0 > 60000) {
+      clearInterval(iv);
+      status.textContent = 'Motore non caricato';
+      status.className = 'pill err';
+    }
+  }, 150);
+  $('#cv-script').addEventListener('error', () => { status.textContent = 'Errore motore'; status.className = 'pill err'; });
+}
+
+/* ============================================================
+   Elaborazione immagine
+   ============================================================ */
+
+// Ordina 4 punti: alto-sx, alto-dx, basso-dx, basso-sx
+function orderPts(p) {
+  const s = p.map((q) => q.x + q.y), d = p.map((q) => q.y - q.x);
+  const tl = p[s.indexOf(Math.min(...s))], br = p[s.indexOf(Math.max(...s))];
+  const tr = p[d.indexOf(Math.min(...d))], bl = p[d.indexOf(Math.max(...d))];
+  return [tl, tr, br, bl];
+}
+function polyArea(p) {
+  let a = 0;
+  for (let i = 0; i < p.length; i++) { const j = (i + 1) % p.length; a += p[i].x * p[j].y - p[j].x * p[i].y; }
+  return Math.abs(a) / 2;
+}
+function isConvexQuad(p) {
+  let sign = 0;
+  for (let i = 0; i < 4; i++) {
+    const a = p[i], b = p[(i + 1) % 4], c = p[(i + 2) % 4];
+    const z = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
+    if (Math.abs(z) < 1e-9) return false;
+    if (!sign) sign = Math.sign(z); else if (Math.sign(z) !== sign) return false;
+  }
+  return true;
+}
+const defaultCorners = () => [{ x: .04, y: .04 }, { x: .96, y: .04 }, { x: .96, y: .96 }, { x: .04, y: .96 }];
+const fullCorners = () => [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }, { x: 0, y: 1 }];
+
+/**
+ * Rileva il contorno del documento. Restituisce 4 angoli normalizzati (0..1) oppure null.
+ * Combina più strategie (bordi Canny, soglia Otsu, canale di saturazione) e sceglie il quadrilatero convesso più grande.
+ */
+function detectQuad(source, maxSide = 520) {
+  const cv = window.cv;
+  const W = source.width || source.videoWidth, H = source.height || source.videoHeight;
+  const scale = Math.min(1, maxSide / Math.max(W, H));
+  const w = Math.round(W * scale), h = Math.round(H * scale);
+  const small = detectQuad._c || (detectQuad._c = document.createElement('canvas'));
+  small.width = w; small.height = h;
+  const sctx = small.getContext('2d', { willReadFrequently: true });
+  sctx.drawImage(source, 0, 0, w, h);
+
+  const mats = [];
+  const M = (m) => { mats.push(m); return m; };
+  const src = M(cv.imread(small));
+  const gray = M(new cv.Mat()); cv.cvtColor(src, gray, cv.COLOR_RGBA2GRAY);
+  const blur = M(new cv.Mat()); cv.GaussianBlur(gray, blur, new cv.Size(5, 5), 0);
+  // chiusura morfologica per cancellare il testo dentro il foglio
+  const kernel = M(cv.getStructuringElement(cv.MORPH_RECT, new cv.Size(9, 9)));
+  const closed = M(new cv.Mat()); cv.morphologyEx(blur, closed, cv.MORPH_CLOSE, kernel);
+
+  const imgArea = w * h;
+  let best = null;
+  const consider = (bin) => {
+    const contours = new cv.MatVector(), hier = new cv.Mat();
+    cv.findContours(bin, contours, hier, cv.RETR_LIST, cv.CHAIN_APPROX_SIMPLE);
+    for (let i = 0; i < contours.size(); i++) {
+      const cnt = contours.get(i);
+      const hull = new cv.Mat();
+      cv.convexHull(cnt, hull, false, true);
+      const area = cv.contourArea(hull);
+      if (area > imgArea * 0.12 && (!best || area > best.area * 0.9)) {
+        const peri = cv.arcLength(hull, true);
+        for (const eps of [0.02, 0.03, 0.045, 0.06]) {
+          const ap = new cv.Mat();
+          cv.approxPolyDP(hull, ap, eps * peri, true);
+          if (ap.rows === 4) {
+            const pts = [];
+            for (let k = 0; k < 4; k++) pts.push({ x: ap.data32S[k * 2], y: ap.data32S[k * 2 + 1] });
+            const o = orderPts(pts);
+            const a = polyArea(o);
+            if (isConvexQuad(o) && a < imgArea * 0.995 && (!best || a > best.area)) best = { pts: o, area: a };
+            ap.delete();
+            break;
+          }
+          ap.delete();
+        }
+      }
+      hull.delete(); cnt.delete();
+    }
+    contours.delete(); hier.delete();
+  };
+
+  // 1) bordi Canny sull'immagine chiusa
+  const edges = M(new cv.Mat());
+  cv.Canny(closed, edges, 30, 110);
+  const dk = M(cv.getStructuringElement(cv.MORPH_RECT, new cv.Size(3, 3)));
+  cv.dilate(edges, edges, dk, new cv.Point(-1, -1), 2);
+  consider(edges);
+  // 2) soglia di Otsu (foglio chiaro su fondo scuro)
+  const otsu = M(new cv.Mat());
+  cv.threshold(closed, otsu, 0, 255, cv.THRESH_BINARY + cv.THRESH_OTSU);
+  consider(otsu);
+  // 3) canale di saturazione (foglio bianco su superfici colorate)
+  if (!best || best.area < imgArea * 0.3) {
+    const rgb = M(new cv.Mat()); cv.cvtColor(src, rgb, cv.COLOR_RGBA2RGB);
+    const hsv = M(new cv.Mat()); cv.cvtColor(rgb, hsv, cv.COLOR_RGB2HSV);
+    const ch = M(new cv.MatVector()); cv.split(hsv, ch);
+    const sat = ch.get(1); mats.push(sat);
+    cv.GaussianBlur(sat, sat, new cv.Size(7, 7), 0);
+    const st = M(new cv.Mat());
+    cv.threshold(sat, st, 0, 255, cv.THRESH_BINARY_INV + cv.THRESH_OTSU);
+    cv.morphologyEx(st, st, cv.MORPH_OPEN, kernel);
+    consider(st);
+  }
+  mats.forEach((m) => m.delete());
+  if (!best) return null;
+  // leggero rientro verso il centro per eliminare il bordo dello sfondo
+  const cx = best.pts.reduce((t, p) => t + p.x, 0) / 4, cy = best.pts.reduce((t, p) => t + p.y, 0) / 4;
+  return best.pts.map((p) => ({
+    x: Math.min(1, Math.max(0, (p.x + (cx - p.x) * 0.012) / w)),
+    y: Math.min(1, Math.max(0, (p.y + (cy - p.y) * 0.012) / h))
+  }));
+}
+
+// Carica un Blob in un canvas (rispetta l'orientamento EXIF e limita la dimensione)
+async function blobToCanvas(blob, maxSide = MAX_SRC) {
+  let bmp;
+  try { bmp = await createImageBitmap(blob, { imageOrientation: 'from-image' }); }
+  catch { bmp = await createImageBitmap(blob); }
+  const s = Math.min(1, maxSide / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas');
+  c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s);
+  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+  bmp.close && bmp.close();
+  return c;
+}
+
+// Raddrizza la pagina secondo gli angoli (prospettiva) e applica la rotazione
+function warpPage(srcCanvas, corners, rotation) {
+  const cv = window.cv;
+  const W = srcCanvas.width, H = srcCanvas.height;
+  const p = corners.map((c) => ({ x: c.x * W, y: c.y * H }));
+  const d = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  let ow = Math.max(d(p[0], p[1]), d(p[3], p[2]));
+  let oh = Math.max(d(p[0], p[3]), d(p[1], p[2]));
+  const s = Math.min(1, MAX_OUT / Math.max(ow, oh));
+  ow = Math.max(8, Math.round(ow * s)); oh = Math.max(8, Math.round(oh * s));
+
+  const src = cv.imread(srcCanvas);
+  const from = cv.matFromArray(4, 1, cv.CV_32FC2, p.flatMap((q) => [q.x, q.y]));
+  const to = cv.matFromArray(4, 1, cv.CV_32FC2, [0, 0, ow, 0, ow, oh, 0, oh]);
+  const Mx = cv.getPerspectiveTransform(from, to);
+  const out = new cv.Mat();
+  cv.warpPerspective(src, out, Mx, new cv.Size(ow, oh), cv.INTER_LINEAR, cv.BORDER_REPLICATE, new cv.Scalar());
+  src.delete(); from.delete(); to.delete(); Mx.delete();
+  const r = ((rotation % 360) + 360) % 360;
+  if (r) {
+    const rot = new cv.Mat();
+    cv.rotate(out, rot, r === 90 ? cv.ROTATE_90_CLOCKWISE : r === 180 ? cv.ROTATE_180 : cv.ROTATE_90_COUNTERCLOCKWISE);
+    out.delete();
+    const c = document.createElement('canvas'); cv.imshow(c, rot); rot.delete(); return c;
+  }
+  const c = document.createElement('canvas'); cv.imshow(c, out); out.delete(); return c;
+}
+
+// Stima lo sfondo (carta + ombre) e lo divide via: pagina bianca uniforme, inchiostro preservato
+function flattenBackground(rgb) {
+  const cv = window.cv;
+  const sm = new cv.Mat();
+  const sc = Math.min(1, 600 / Math.max(rgb.cols, rgb.rows));
+  cv.resize(rgb, sm, new cv.Size(Math.max(1, Math.round(rgb.cols * sc)), Math.max(1, Math.round(rgb.rows * sc))), 0, 0, cv.INTER_AREA);
+  const k = cv.getStructuringElement(cv.MORPH_ELLIPSE, new cv.Size(9, 9));
+  cv.dilate(sm, sm, k);
+  cv.medianBlur(sm, sm, 21);
+  const bg = new cv.Mat();
+  cv.resize(sm, bg, new cv.Size(rgb.cols, rgb.rows), 0, 0, cv.INTER_LINEAR);
+  const out = new cv.Mat();
+  cv.divide(rgb, bg, out, 255);
+  sm.delete(); k.delete(); bg.delete();
+  return out;
+}
+
+const FILTERS = [
+  { id: 'original', label: 'Originale' },
+  { id: 'enhance', label: 'Migliorato' },
+  { id: 'vivid', label: 'Vivace' },
+  { id: 'gray', label: 'Grigi' },
+  { id: 'bw', label: 'B/N' },
+  { id: 'saver', label: 'Risparmio' }
+];
+
+// Applica filtro + luminosità/contrasto. Ritorna un canvas.
+function applyFilter(srcCanvas, filter, bright = 0, contrast = 0) {
+  const cv = window.cv;
+  const rgba = cv.imread(srcCanvas);
+  const rgb = new cv.Mat(); cv.cvtColor(rgba, rgb, cv.COLOR_RGBA2RGB); rgba.delete();
+  let out;
+  switch (filter) {
+    case 'enhance': {
+      out = flattenBackground(rgb);
+      out.convertTo(out, -1, 1.18, -28);
+      break;
+    }
+    case 'vivid': {
+      const flat = flattenBackground(rgb);
+      flat.convertTo(flat, -1, 1.12, -18);
+      const hsv = new cv.Mat(); cv.cvtColor(flat, hsv, cv.COLOR_RGB2HSV);
+      const ch = new cv.MatVector(); cv.split(hsv, ch);
+      const s = ch.get(1); s.convertTo(s, -1, 1.45, 0); ch.set(1, s);
+      cv.merge(ch, hsv);
+      out = new cv.Mat(); cv.cvtColor(hsv, out, cv.COLOR_HSV2RGB);
+      s.delete(); ch.delete(); hsv.delete(); flat.delete();
+      break;
+    }
+    case 'gray': {
+      const flat = flattenBackground(rgb);
+      out = new cv.Mat(); cv.cvtColor(flat, out, cv.COLOR_RGB2GRAY);
+      out.convertTo(out, -1, 1.15, -22);
+      flat.delete();
+      break;
+    }
+    case 'bw':
+    case 'saver': {
+      const flat = flattenBackground(rgb);
+      const g = new cv.Mat(); cv.cvtColor(flat, g, cv.COLOR_RGB2GRAY);
+      let block = Math.round(Math.max(g.cols, g.rows) / 45) | 1;
+      block = Math.max(15, block);
+      out = new cv.Mat();
+      cv.adaptiveThreshold(g, out, 255, cv.ADAPTIVE_THRESH_GAUSSIAN_C, cv.THRESH_BINARY, block, filter === 'saver' ? 18 : 11);
+      if (filter === 'saver') {
+        // testo grigio scuro anziché nero pieno: meno inchiostro in stampa
+        out.convertTo(out, -1, 0.55, 115);
+      }
+      g.delete(); flat.delete();
+      break;
+    }
+    default:
+      out = rgb.clone();
+  }
+  rgb.delete();
+  if (bright || contrast) {
+    const a = 1 + contrast / 100;
+    out.convertTo(out, -1, a, bright + 128 * (1 - a));
+  }
+  const c = document.createElement('canvas');
+  cv.imshow(c, out);
+  out.delete();
+  return c;
+}
+
+function thumbCanvas(src, maxSide) {
+  const s = Math.min(1, maxSide / Math.max(src.width, src.height));
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(src.width * s)); c.height = Math.max(1, Math.round(src.height * s));
+  const x = c.getContext('2d'); x.imageSmoothingQuality = 'high';
+  x.drawImage(src, 0, 0, c.width, c.height);
+  return c;
+}
+
+/* ============================================================
+   Stato
+   ============================================================ */
+const state = {
+  doc: null,            // documento aperto
+  pageIdx: 0,
+  mode: 'single',
+  auto: false,
+  stream: null,
+  track: null,
+  torch: false,
+  cropReturn: 'doc',    // dove tornare dopo il ritaglio
+  cropPage: null,
+  cropCorners: null,
+  cropCanvas: null,
+  srcCache: new Map(),  // pageId -> canvas originale
+  warpCache: new Map(), // pageId -> {key, canvas}
+  urls: []
+};
+
+function revokeUrls() { state.urls.forEach((u) => URL.revokeObjectURL(u)); state.urls = []; }
+function objUrl(blob) { const u = URL.createObjectURL(blob); state.urls.push(u); return u; }
+
+async function getSrc(page) {
+  if (state.srcCache.has(page.id)) return state.srcCache.get(page.id);
+  const c = await blobToCanvas(page.original);
+  state.srcCache.set(page.id, c);
+  if (state.srcCache.size > 3) state.srcCache.delete(state.srcCache.keys().next().value);
+  return c;
+}
+async function getWarp(page) {
+  const key = JSON.stringify([page.corners, page.rotation]);
+  const hit = state.warpCache.get(page.id);
+  if (hit && hit.key === key) return hit.canvas;
+  const src = await getSrc(page);
+  const canvas = warpPage(src, page.corners, page.rotation);
+  state.warpCache.set(page.id, { key, canvas });
+  if (state.warpCache.size > 3) state.warpCache.delete(state.warpCache.keys().next().value);
+  return canvas;
+}
+// Genera (o rigenera) l'immagine finale della pagina
+async function renderPage(page) {
+  await whenCv();
+  const warped = await getWarp(page);
+  const out = applyFilter(warped, page.filter, page.bright || 0, page.contrast || 0);
+  page.processed = await canvasToBlob(out, 'image/jpeg', 0.92);
+  page.thumb = await canvasToBlob(thumbCanvas(out, 360), 'image/jpeg', 0.8);
+  page.w = out.width; page.h = out.height;
+  page.dirty = false;
+  return out;
+}
+
+let saveTimer;
+function saveDocSoon() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(saveDoc, 400);
+}
+async function saveDoc() {
+  const d = state.doc; if (!d) return;
+  d.updated = Date.now();
+  const clean = { ...d, pages: d.pages.map(({ dirty, ...p }) => p) };
+  try { await db.put(clean); } catch (e) { console.error(e); toast('Errore di salvataggio'); }
+}
+
+function newDoc() {
+  return { id: uid(), name: defaultName(), created: Date.now(), updated: Date.now(), pages: [] };
+}
+
+// Aggiunge una foto (Blob) al documento corrente con rilevamento automatico dei bordi
+async function addPhoto(blob) {
+  await whenCv();
+  const src = await blobToCanvas(blob);
+  const original = await canvasToBlob(src, 'image/jpeg', 0.93);
+  let corners = null;
+  try { corners = detectQuad(src); } catch (e) { console.warn(e); }
+  const page = {
+    id: uid(), original, corners: corners || defaultCorners(), detected: !!corners,
+    rotation: 0, filter: 'enhance', bright: 0, contrast: 0, dirty: true
+  };
+  state.srcCache.set(page.id, src);
+  state.doc.pages.push(page);
+  return page;
+}
+
+const refreshHome = () => bus.refreshHome();
+
+/* ============================================================
+   HOME
+   ============================================================ */
+export async function renderScanHome() {
+  revokeUrls();
+  const docs = (await db.all()).sort((a, b) => b.updated - a.updated);
+  const list = $('#doc-list');
+  list.innerHTML = '';
+  $('#empty').style.display = docs.length ? 'none' : '';
+  for (const d of docs) {
+    const card = document.createElement('div');
+    card.className = 'doc-card';
+    const th = d.pages[0] && (d.pages[0].thumb || d.pages[0].original);
+    card.innerHTML = `<div class="th"></div><div class="meta"><b></b><small></small></div>
+      <button class="del" aria-label="Elimina"><svg><use href="#i-trash"/></svg></button>`;
+    if (th) card.querySelector('.th').style.backgroundImage = `url(${objUrl(th)})`;
+    card.querySelector('b').textContent = d.name;
+    card.querySelector('small').textContent = `${d.pages.length} pag. · ${fmtStamp(d.updated)}`;
+    card.addEventListener('click', () => openDoc(d));
+    card.querySelector('.del').addEventListener('click', async (e) => {
+      e.stopPropagation();
+      if (!confirm(`Eliminare definitivamente "${d.name}"?`)) return;
+      await db.del(d.id);
+      refreshHome();
+    });
+    list.appendChild(card);
+  }
+}
+
+function openDoc(d) {
+  state.doc = d;
+  d.pages.forEach((p) => { p.dirty = !p.processed; });
+  state.pageIdx = 0;
+  state.srcCache.clear(); state.warpCache.clear();
+  showDoc();
+}
+
+/* ============================================================
+   FOTOCAMERA
+   ============================================================ */
+let liveTimer = null, stableSince = 0, lastQuad = null, shooting = false;
+
+async function startCamera(forDoc) {
+  if (!forDoc) { state.doc = newDoc(); state.pageIdx = 0; state.srcCache.clear(); state.warpCache.clear(); }
+  state.camStartCount = state.doc.pages.length;
+  updateCamCounter();
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.isSecureContext) {
+    // Nessun accesso diretto alla fotocamera (es. pagina non HTTPS): uso la fotocamera di sistema
+    $('#capture-input').click();
+    return;
+  }
+  show('camera');
+  try {
+    state.stream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } }
+    });
+  } catch (e) {
+    console.warn(e);
+    toast('Fotocamera non disponibile: uso la fotocamera di sistema');
+    show(state.doc.pages.length ? 'doc' : 'home');
+    $('#capture-input').click();
+    return;
+  }
+  const v = $('#video');
+  v.srcObject = state.stream;
+  await v.play().catch(() => {});
+  state.track = state.stream.getVideoTracks()[0];
+  const caps = state.track.getCapabilities ? state.track.getCapabilities() : {};
+  $('#cam-torch').hidden = !caps.torch;
+  if (caps.focusMode && caps.focusMode.includes('continuous')) {
+    state.track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
+  }
+  whenCv().then(() => { if (nav.view === 'camera') liveLoop(); });
+}
+
+function stopCamera() {
+  clearTimeout(liveTimer); liveTimer = null;
+  if (state.stream) state.stream.getTracks().forEach((t) => t.stop());
+  state.stream = null; state.track = null; state.torch = false;
+  $('#cam-torch').classList.remove('on');
+  const o = $('#overlay'); o.getContext('2d').clearRect(0, 0, o.width, o.height);
+}
+
+function liveLoop() {
+  const v = $('#video');
+  if (!state.stream || nav.view !== 'camera') return;
+  if (v.videoWidth && !shooting) {
+    let q = null;
+    try { q = detectQuad(v, 360); } catch (e) { /* frame non pronto */ }
+    drawOverlay(q);
+    handleAuto(q);
+  }
+  liveTimer = setTimeout(liveLoop, 180);
+}
+
+// Disegna il contorno rilevato sopra il video (tenendo conto di object-fit: cover)
+function drawOverlay(q) {
+  const v = $('#video'), o = $('#overlay');
+  const rect = o.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  if (o.width !== Math.round(rect.width * dpr)) { o.width = Math.round(rect.width * dpr); o.height = Math.round(rect.height * dpr); }
+  const ctx = o.getContext('2d');
+  ctx.clearRect(0, 0, o.width, o.height);
+  const hint = $('#cam-hint');
+  if (!q) { hint.textContent = 'Inquadra il documento'; return; }
+  hint.textContent = state.auto ? 'Tieni fermo...' : 'Documento rilevato';
+  const vw = v.videoWidth, vh = v.videoHeight;
+  const s = Math.max(o.width / vw, o.height / vh);
+  const ox = (o.width - vw * s) / 2, oy = (o.height - vh * s) / 2;
+  const pts = q.map((p) => ({ x: ox + p.x * vw * s, y: oy + p.y * vh * s }));
+  ctx.beginPath();
+  pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(20,184,166,0.22)';
+  ctx.fill();
+  ctx.lineWidth = 3 * dpr;
+  ctx.strokeStyle = '#14b8a6';
+  ctx.stroke();
+}
+
+function handleAuto(q) {
+  const sh = $('#shutter');
+  if (!state.auto || !q) { stableSince = 0; lastQuad = q; sh.classList.remove('armed'); return; }
+  const moved = !lastQuad || q.some((p, i) => Math.hypot(p.x - lastQuad[i].x, p.y - lastQuad[i].y) > 0.025);
+  lastQuad = q;
+  if (moved) { stableSince = Date.now(); sh.classList.remove('armed'); return; }
+  sh.classList.add('armed');
+  if (Date.now() - stableSince > 1300) { stableSince = Date.now() + 2500; capture(); }
+}
+
+async function grabFrame() {
+  // Prima prova lo scatto a piena risoluzione, altrimenti il fotogramma video
+  if (window.ImageCapture && state.track) {
+    try {
+      const ic = new ImageCapture(state.track);
+      const blob = await ic.takePhoto(state.torch ? { fillLightMode: 'flash' } : {});
+      if (blob && blob.size) return blob;
+    } catch (e) { /* non supportato: fallback */ }
+  }
+  const v = $('#video'), c = $('#grab');
+  c.width = v.videoWidth; c.height = v.videoHeight;
+  c.getContext('2d').drawImage(v, 0, 0);
+  return canvasToBlob(c, 'image/jpeg', 0.95);
+}
+
+async function capture() {
+  if (shooting || !state.stream) return;
+  shooting = true;
+  const stage = $('.cam-stage');
+  stage.style.opacity = '0.3'; setTimeout(() => (stage.style.opacity = ''), 120);
+  try {
+    const blob = await grabFrame();
+    const page = await addPhoto(blob);
+    updateCamCounter(page);
+    if (state.mode === 'single') {
+      stopCamera();
+      openCrop(page, 'doc');
+    }
+  } catch (e) {
+    console.error(e); toast('Scatto non riuscito');
+  } finally { shooting = false; }
+}
+
+async function updateCamCounter(page) {
+  const n = state.doc ? state.doc.pages.length - (state.camStartCount || 0) : 0;
+  $('#cam-count').textContent = n;
+  $('#cam-done').disabled = n === 0;
+  if (page) {
+    const src = state.srcCache.get(page.id);
+    if (src) $('#cam-thumb').src = thumbCanvas(src, 120).toDataURL('image/jpeg', 0.7);
+  } else $('#cam-thumb').removeAttribute('src');
+}
+
+/* ============================================================
+   RITAGLIO
+   ============================================================ */
+const crop = { scale: 1, ox: 0, oy: 0, dw: 0, dh: 0 };
+
+async function openCrop(page, ret) {
+  await whenCv();
+  state.cropPage = page;
+  state.cropReturn = ret;
+  state.cropCorners = page.corners.map((p) => ({ ...p }));
+  state.cropRotation = page.rotation;
+  state.cropCanvas = await getSrc(page);
+  show('crop');
+  await sleep(30);
+  layoutCrop();
+}
+
+function layoutCrop() {
+  const stage = $('#crop-stage'), cv = $('#crop-canvas');
+  const src = state.cropCanvas;
+  const r = stage.getBoundingClientRect();
+  const s = Math.min(r.width / src.width, r.height / src.height);
+  crop.scale = s;
+  crop.dw = src.width * s; crop.dh = src.height * s;
+  crop.ox = (r.width - crop.dw) / 2; crop.oy = (r.height - crop.dh) / 2;
+  const dpr = window.devicePixelRatio || 1;
+  cv.width = Math.round(crop.dw * dpr); cv.height = Math.round(crop.dh * dpr);
+  cv.style.width = crop.dw + 'px'; cv.style.height = crop.dh + 'px';
+  cv.style.left = crop.ox + 'px'; cv.style.top = crop.oy + 'px';
+  const ctx = cv.getContext('2d'); ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(src, 0, 0, cv.width, cv.height);
+  drawCrop();
+}
+
+function drawCrop() {
+  const pts = state.cropCorners.map((p) => ({ x: crop.ox + p.x * crop.dw, y: crop.oy + p.y * crop.dh }));
+  const ok = isConvexQuad(pts);
+  const svg = $('#crop-svg');
+  const r = $('#crop-stage').getBoundingClientRect();
+  const poly = pts.map((p) => `${p.x},${p.y}`).join(' ');
+  svg.setAttribute('viewBox', `0 0 ${r.width} ${r.height}`);
+  svg.innerHTML = `
+    <defs><mask id="m"><rect width="100%" height="100%" fill="white"/><polygon points="${poly}" fill="black"/></mask></defs>
+    <rect x="${crop.ox}" y="${crop.oy}" width="${crop.dw}" height="${crop.dh}" fill="rgba(0,0,0,.5)" mask="url(#m)"/>
+    <polygon points="${poly}" fill="none" stroke="${ok ? '#14b8a6' : '#f87171'}" stroke-width="2.5"/>`;
+  document.querySelectorAll('.handle').forEach((h, i) => {
+    h.style.left = pts[i].x + 'px'; h.style.top = pts[i].y + 'px';
+    h.classList.toggle('bad', !ok);
+  });
+  $('#crop-ok').disabled = !ok;
+}
+
+function setupCropDrag() {
+  const stage = $('#crop-stage'), loupe = $('#loupe');
+  let active = -1;
+  const lctx = loupe.getContext('2d');
+  const toNorm = (e) => {
+    const r = stage.getBoundingClientRect();
+    return {
+      x: Math.min(1, Math.max(0, (e.clientX - r.left - crop.ox) / crop.dw)),
+      y: Math.min(1, Math.max(0, (e.clientY - r.top - crop.oy) / crop.dh))
+    };
+  };
+  const drawLoupe = (p) => {
+    const src = state.cropCanvas;
+    const zoomSrc = 60 / crop.scale / 2.2; // area sorgente mostrata
+    const sx = p.x * src.width, sy = p.y * src.height;
+    lctx.fillStyle = '#000'; lctx.fillRect(0, 0, 120, 120);
+    lctx.drawImage(src, sx - zoomSrc, sy - zoomSrc, zoomSrc * 2, zoomSrc * 2, 0, 0, 120, 120);
+    lctx.strokeStyle = '#14b8a6'; lctx.lineWidth = 2;
+    lctx.beginPath(); lctx.moveTo(60, 48); lctx.lineTo(60, 72); lctx.moveTo(48, 60); lctx.lineTo(72, 60); lctx.stroke();
+    const hx = crop.ox + p.x * crop.dw, hy = crop.oy + p.y * crop.dh;
+    const r = stage.getBoundingClientRect();
+    // la lente si posiziona lontano dal dito
+    loupe.style.left = (hx < r.width / 2 ? r.width - 130 : 10) + 'px';
+    loupe.style.top = '10px';
+    loupe.style.display = 'block';
+  };
+  stage.addEventListener('pointerdown', (e) => {
+    const r = stage.getBoundingClientRect();
+    const px = e.clientX - r.left, py = e.clientY - r.top;
+    let bestD = 60;
+    state.cropCorners.forEach((c, i) => {
+      const d = Math.hypot(crop.ox + c.x * crop.dw - px, crop.oy + c.y * crop.dh - py);
+      if (d < bestD) { bestD = d; active = i; }
+    });
+    if (active >= 0) {
+      stage.setPointerCapture(e.pointerId);
+      drawLoupe(state.cropCorners[active]);
+    }
+  });
+  stage.addEventListener('pointermove', (e) => {
+    if (active < 0) return;
+    const p = toNorm(e);
+    state.cropCorners[active] = p;
+    drawCrop(); drawLoupe(p);
+  });
+  const end = () => { active = -1; loupe.style.display = 'none'; };
+  stage.addEventListener('pointerup', end);
+  stage.addEventListener('pointercancel', end);
+}
+
+async function confirmCrop() {
+  const page = state.cropPage;
+  const changed = JSON.stringify(page.corners) !== JSON.stringify(state.cropCorners) || page.rotation !== state.cropRotation;
+  page.corners = state.cropCorners;
+  page.rotation = state.cropRotation;
+  if (changed) page.dirty = true;
+  state.pageIdx = state.doc.pages.indexOf(page);
+  if (state.cropReturn === 'camera' ) { startCamera(true); return; }
+  showDoc();
+}
+
+function cancelCrop() {
+  // se la pagina era appena scattata in modalità singola, si conserva comunque con il ritaglio automatico
+  state.pageIdx = Math.max(0, state.doc.pages.indexOf(state.cropPage));
+  if (!state.doc.pages.length) { show('home'); refreshHome(); return; }
+  showDoc();
+}
+
+/* ============================================================
+   DOCUMENTO
+   ============================================================ */
+let renderToken = 0;
+
+async function showDoc() {
+  const d = state.doc;
+  if (!d || !d.pages.length) { state.doc = null; show('home'); refreshHome(); return; }
+  state.pageIdx = Math.min(state.pageIdx, d.pages.length - 1);
+  show('doc');
+  $('#doc-name').value = d.name;
+  buildFilterBar();
+  await refreshPage();
+  renderStrip();
+  saveDocSoon();
+}
+
+async function refreshPage() {
+  const d = state.doc, page = d.pages[state.pageIdx];
+  const token = ++renderToken;
+  $('#page-num').textContent = `${state.pageIdx + 1} / ${d.pages.length}`;
+  $('#prev-page').disabled = state.pageIdx === 0;
+  $('#next-page').disabled = state.pageIdx === d.pages.length - 1;
+  $('#adj-bright').value = page.bright || 0;
+  $('#adj-contrast').value = page.contrast || 0;
+  document.querySelectorAll('.filter').forEach((f) => f.classList.toggle('on', f.dataset.id === page.filter));
+  const img = $('#page-img');
+  if (page.processed && !page.dirty) {
+    img.src = objUrl(page.processed);
+  } else {
+    $('#page-busy').hidden = false;
+    if (page.thumb) img.src = objUrl(page.thumb);
+    try {
+      await renderPage(page);
+      if (token !== renderToken) return;
+      img.src = objUrl(page.processed);
+      renderStrip();
+      saveDocSoon();
+    } catch (e) { console.error(e); toast('Errore di elaborazione'); }
+    finally { if (token === renderToken) $('#page-busy').hidden = true; }
+  }
+  updateFilterThumbs(page, token);
+}
+
+function buildFilterBar() {
+  const bar = $('#filters');
+  if (bar.childElementCount) return;
+  for (const f of FILTERS) {
+    const b = document.createElement('button');
+    b.className = 'filter'; b.dataset.id = f.id;
+    b.innerHTML = `<canvas width="62" height="78"></canvas><span>${f.label}</span>`;
+    b.addEventListener('click', () => {
+      const page = state.doc.pages[state.pageIdx];
+      if (page.filter === f.id) return;
+      page.filter = f.id; page.dirty = true;
+      refreshPage();
+    });
+    bar.appendChild(b);
+  }
+}
+
+// Anteprime dei filtri calcolate su una versione ridotta della pagina
+async function updateFilterThumbs(page, token) {
+  await whenCv();
+  const warped = await getWarp(page);
+  if (token !== renderToken) return;
+  const small = thumbCanvas(warped, 240);
+  for (const b of document.querySelectorAll('.filter')) {
+    if (token !== renderToken) return;
+    await sleep(0);
+    const out = applyFilter(small, b.dataset.id);
+    const c = b.querySelector('canvas'), x = c.getContext('2d');
+    const s = Math.max(c.width / out.width, c.height / out.height);
+    x.clearRect(0, 0, c.width, c.height);
+    x.drawImage(out, (c.width - out.width * s) / 2, (c.height - out.height * s) / 2, out.width * s, out.height * s);
+  }
+}
+
+function renderStrip() {
+  const strip = $('#strip');
+  strip.innerHTML = '';
+  state.doc.pages.forEach((p, i) => {
+    const t = document.createElement('button');
+    t.className = 'th' + (i === state.pageIdx ? ' on' : '');
+    const b = p.thumb || p.original;
+    t.style.backgroundImage = `url(${objUrl(b)})`;
+    t.innerHTML = `<i>${i + 1}</i>`;
+    t.addEventListener('click', () => { state.pageIdx = i; refreshPage(); renderStrip(); });
+    strip.appendChild(t);
+  });
+  const on = strip.querySelector('.on'); if (on) on.scrollIntoView({ inline: 'center', block: 'nearest' });
+}
+
+/* ============================================================
+   ESPORTAZIONE
+   ============================================================ */
+function safeName(s) { return (s || 'documento').replace(/[\\/:*?"<>|]+/g, '-').trim() || 'documento'; }
+
+async function ensureRendered(pages) {
+  for (let i = 0; i < pages.length; i++) {
+    if (pages[i].dirty || !pages[i].processed) {
+      busy(true, `Elaborazione pagina ${i + 1} di ${pages.length}`);
+      await renderPage(pages[i]);
+    }
+  }
+}
+
+async function exportDoc(action) {
+  const f = $('#export-dlg form');
+  const fmt = f.fmt.value, size = f.size.value, range = f.range.value;
+  const q = +$('#quality').value / 100;
+  const d = state.doc;
+  const pages = range === 'current' ? [d.pages[state.pageIdx]] : d.pages;
+  const base = safeName(d.name);
+  try {
+    busy(true);
+    await ensureRendered(pages);
+    const files = [];
+    if (fmt === 'pdf') {
+      const items = [];
+      for (let i = 0; i < pages.length; i++) {
+        busy(true, `Creazione PDF ${i + 1}/${pages.length}`);
+        const c = await blobToCanvas(pages[i].processed, MAX_OUT);
+        const jpeg = new Uint8Array(await (await canvasToBlob(c, 'image/jpeg', q)).arrayBuffer());
+        items.push({ jpeg, width: c.width, height: c.height });
+      }
+      const pdf = buildPdf(items, { pageSize: size, title: d.name });
+      files.push(new File([pdf], `${base}.pdf`, { type: 'application/pdf' }));
+    } else {
+      const type = fmt === 'png' ? 'image/png' : 'image/jpeg';
+      const ext = fmt === 'png' ? 'png' : 'jpg';
+      for (let i = 0; i < pages.length; i++) {
+        busy(true, `Immagine ${i + 1}/${pages.length}`);
+        const c = await blobToCanvas(pages[i].processed, MAX_OUT);
+        const blob = await canvasToBlob(c, type, q);
+        const suffix = pages.length > 1 ? `_${String(i + 1).padStart(2, '0')}` : '';
+        files.push(new File([blob], `${base}${suffix}.${ext}`, { type }));
+      }
+    }
+    busy(false);
+    await saveDoc();
+    if (action === 'share' && nativeApp()) {
+      for (let i = 0; i < files.length; i++) await nativeSend(files[i], files[i].name, i === files.length - 1 ? 'share' : 'queue');
+    } else if (action === 'share' && navigator.canShare && navigator.canShare({ files })) {
+      try { await navigator.share({ files, title: d.name }); }
+      catch (e) { if (e.name !== 'AbortError') downloadFiles(files); }
+    } else {
+      if (action === 'share') toast('Condivisione non supportata: file scaricato');
+      await downloadFiles(files);
+    }
+  } catch (e) {
+    console.error(e); busy(false); toast('Esportazione non riuscita');
+  }
+}
+
+/**
+ * Trasforma il documento scansionato in un PDF e lo apre nell'editor di firma.
+ * Il PDF ha pagine proporzionate alla scansione (larghezza A4), senza margini.
+ */
+async function signCurrent() {
+  const d = state.doc;
+  if (!d || !d.pages.length) return;
+  try {
+    busy(true, 'Preparo il documento da firmare...');
+    await ensureRendered(d.pages);
+    const items = [];
+    for (let i = 0; i < d.pages.length; i++) {
+      busy(true, `Pagina ${i + 1} di ${d.pages.length}`);
+      const c = await blobToCanvas(d.pages[i].processed, 2600);
+      const jpeg = new Uint8Array(await (await canvasToBlob(c, 'image/jpeg', 0.88)).arrayBuffer());
+      items.push({ jpeg, width: c.width, height: c.height });
+    }
+    const pdf = buildPdf(items, { pageSize: 'fit', margin: 0, title: d.name });
+    const bytes = new Uint8Array(await pdf.arrayBuffer());
+    await saveDoc();
+    busy(false);
+    state.doc = null;
+    await bus.signPdf(bytes, d.name);
+  } catch (e) {
+    console.error(e); busy(false); toast('Impossibile preparare il PDF da firmare');
+  }
+}
+
+async function downloadFiles(files) {
+  if (nativeApp()) {
+    for (const f of files) await nativeSend(f, f.name, 'save');
+    return;
+  }
+  for (const f of files) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(f); a.download = f.name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    await sleep(350);
+  }
+  toast(files.length > 1 ? `${files.length} file salvati` : 'File salvato');
+}
+
+/* ============================================================
+   Importazione da galleria / fotocamera di sistema
+   ============================================================ */
+async function importFiles(fileList, intoCurrent) {
+  const files = [...fileList].filter((f) => f.type.startsWith('image/') || /\.(jpe?g|png|webp|heic)$/i.test(f.name));
+  if (!files.length) return;
+  if (!intoCurrent || !state.doc) { state.doc = newDoc(); state.pageIdx = 0; state.srcCache.clear(); state.warpCache.clear(); }
+  const first = state.doc.pages.length;
+  try {
+    for (let i = 0; i < files.length; i++) {
+      busy(true, `Importazione ${i + 1} di ${files.length}`);
+      await addPhoto(files[i]);
+    }
+  } catch (e) {
+    console.error(e); toast('Formato immagine non supportato');
+  }
+  busy(false);
+  if (state.doc.pages.length === first) { if (!first) { state.doc = null; show('home'); } return; }
+  state.pageIdx = first;
+  if (files.length === 1) openCrop(state.doc.pages[first], 'doc');
+  else showDoc();
+}
+
+/* ============================================================
+   Collegamento eventi
+   ============================================================ */
+function bind() {
+  $('#btn-scan').onclick = () => startCamera(false);
+  $('#file-input').onchange = (e) => {
+    const into = state.importInto;
+    if (nav.view === 'camera') { stopCamera(); }
+    importFiles(e.target.files, into); e.target.value = '';
+  };
+  $('#capture-input').onchange = (e) => { importFiles(e.target.files, !!(state.doc && state.doc.pages.length)); e.target.value = ''; };
+
+  // fotocamera
+  $('#cam-close').onclick = () => {
+    stopCamera();
+    if (state.doc && state.doc.pages.length) showDoc(); else { state.doc = null; show('home'); refreshHome(); }
+  };
+  $('#shutter').onclick = capture;
+  $('#cam-done').onclick = () => { stopCamera(); state.pageIdx = state.camStartCount || 0; showDoc(); };
+  $('#cam-gallery').onclick = () => { state.importInto = true; $('#file-input').click(); };
+  $('#mode-single').onclick = () => { state.mode = 'single'; $('#mode-single').classList.add('on'); $('#mode-batch').classList.remove('on'); };
+  $('#mode-batch').onclick = () => { state.mode = 'batch'; $('#mode-batch').classList.add('on'); $('#mode-single').classList.remove('on'); };
+  $('#cam-auto').onclick = () => {
+    state.auto = !state.auto; $('#cam-auto').classList.toggle('on', state.auto);
+    toast(state.auto ? 'Scatto automatico attivo' : 'Scatto automatico disattivato');
+  };
+  $('#cam-torch').onclick = async () => {
+    state.torch = !state.torch;
+    try { await state.track.applyConstraints({ advanced: [{ torch: state.torch }] }); }
+    catch { state.torch = false; }
+    $('#cam-torch').classList.toggle('on', state.torch);
+  };
+
+  // ritaglio
+  setupCropDrag();
+  $('#crop-ok').onclick = confirmCrop;
+  $('#crop-cancel').onclick = cancelCrop;
+  $('#crop-full').onclick = () => { state.cropCorners = fullCorners(); drawCrop(); };
+  $('#crop-auto').onclick = () => {
+    const q = detectQuad(state.cropCanvas);
+    if (q) { state.cropCorners = q; drawCrop(); toast('Bordi rilevati'); }
+    else toast('Nessun bordo trovato: regola a mano');
+  };
+  $('#crop-rot').onclick = () => {
+    state.cropRotation = (state.cropRotation + 90) % 360;
+    toast(`La pagina sarà ruotata di ${state.cropRotation}°`);
+  };
+  window.addEventListener('resize', () => { if (nav.view === 'crop') layoutCrop(); });
+
+  // documento
+  $('#doc-back').onclick = async () => { await saveDoc(); state.doc = null; show('home'); refreshHome(); };
+  $('#doc-name').onchange = (e) => { state.doc.name = e.target.value.trim() || defaultName(); saveDocSoon(); };
+  $('#prev-page').onclick = () => { if (state.pageIdx > 0) { state.pageIdx--; refreshPage(); renderStrip(); } };
+  $('#next-page').onclick = () => { if (state.pageIdx < state.doc.pages.length - 1) { state.pageIdx++; refreshPage(); renderStrip(); } };
+  $('#t-crop').onclick = () => openCrop(state.doc.pages[state.pageIdx], 'doc');
+  $('#t-rot').onclick = () => {
+    const p = state.doc.pages[state.pageIdx];
+    p.rotation = (p.rotation + 90) % 360; p.dirty = true; refreshPage();
+  };
+  $('#t-adj').onclick = () => { const a = $('#adjust'); a.hidden = !a.hidden; $('#t-adj').classList.toggle('on', !a.hidden); };
+  let adjT;
+  const onAdj = () => {
+    const p = state.doc.pages[state.pageIdx];
+    p.bright = +$('#adj-bright').value; p.contrast = +$('#adj-contrast').value; p.dirty = true;
+    clearTimeout(adjT); adjT = setTimeout(refreshPage, 220);
+  };
+  $('#adj-bright').oninput = onAdj; $('#adj-contrast').oninput = onAdj;
+  $('#t-add').onclick = () => startCamera(true);
+  $('#t-sign').onclick = signCurrent;
+  $('#t-del').onclick = () => {
+    const d = state.doc;
+    if (!confirm(d.pages.length === 1 ? 'Eliminare l\'ultima pagina e il documento?' : 'Eliminare questa pagina?')) return;
+    d.pages.splice(state.pageIdx, 1);
+    if (!d.pages.length) { db.del(d.id); state.doc = null; show('home'); refreshHome(); return; }
+    state.pageIdx = Math.min(state.pageIdx, d.pages.length - 1);
+    refreshPage(); renderStrip(); saveDocSoon();
+  };
+  // swipe tra pagine
+  let sx = null;
+  $('.doc-preview').addEventListener('touchstart', (e) => { sx = e.touches[0].clientX; }, { passive: true });
+  $('.doc-preview').addEventListener('touchend', (e) => {
+    if (sx === null) return;
+    const dx = e.changedTouches[0].clientX - sx; sx = null;
+    if (Math.abs(dx) > 60) (dx < 0 ? $('#next-page') : $('#prev-page')).click();
+  });
+
+  // esporta
+  const dlg = $('#export-dlg');
+  $('#doc-export').onclick = () => { syncExportUi(); dlg.showModal(); };
+  dlg.querySelector('form').addEventListener('change', syncExportUi);
+  $('#quality').oninput = () => { $('#q-val').textContent = $('#quality').value; };
+  dlg.addEventListener('close', () => { if (dlg.returnValue === 'save' || dlg.returnValue === 'share') exportDoc(dlg.returnValue); });
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && nav.view === 'camera') { stopCamera(); }
+    else if (!document.hidden && nav.view === 'camera' && !state.stream) { startCamera(true); }
+  });
+}
+
+function syncExportUi() {
+  const f = $('#export-dlg form');
+  $('#f-size').style.display = f.fmt.value === 'pdf' ? '' : 'none';
+  $('#f-quality').style.display = f.fmt.value === 'png' ? 'none' : '';
+  $('#exp-share').style.display = (nativeApp() || navigator.canShare) ? '' : 'none';
+}
+
+/* ============================================================
+   Avvio
+   ============================================================ */
+export function initScan() {
+  initCv();
+  bind();
+  renderScanHome();
+  bus.startCamera = startCamera;
+  bus.importScan = (files) => importFiles(files, false);
+  bus.pickScanImages = () => { state.importInto = false; $('#file-input').click(); };
+  bus.renderScanHome = renderScanHome;
+}

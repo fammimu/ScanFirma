@@ -1,0 +1,1 @@
+-keepclassmembers class it.scanfirma.app.MainActivity$Bridge { @android.webkit.JavascriptInterface <methods>; }
