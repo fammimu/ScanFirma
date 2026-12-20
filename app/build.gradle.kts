@@ -20,6 +20,14 @@ android {
     // Firma release: variabili d'ambiente impostate dal workflow (secrets). Senza, l'APK release resta non firmato.
     val keystorePath = System.getenv("KEYSTORE_PATH")
     signingConfigs {
+        // Chiave di debug FISSA (nel repository): ogni build debug ha la stessa firma, quindi Android
+        // aggiorna l'app mantenendo i dati. Senza, ogni build di GitHub Actions avrebbe una firma diversa.
+        getByName("debug") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
         if (!keystorePath.isNullOrBlank()) {
             create("release") {
                 storeFile = file(keystorePath)
