@@ -91,6 +91,13 @@ export function confirmBox(title, msg, okLabel = 'Conferma', danger = false) {
 /* ---------- ponte con l'app Android (WebView); assente nel browser ---------- */
 export const nativeApp = () => window.AndroidBridge || null;
 
+/** Versione della PWA (nell'app Android si mostra invece quella dell'APK) */
+export const WEB_VERSION = '1.0';
+export function versionLabel() {
+  try { if (nativeApp()) return 'Versione ' + window.AndroidBridge.appVersion(); } catch (_) { /* ignora */ }
+  return 'Versione web ' + WEB_VERSION;
+}
+
 /** Invia un file all'app Android a blocchi. action: 'save' (Download), 'queue' (in coda) o 'share' (condividi, con gli eventuali file in coda) */
 export async function nativeSend(blob, name, action) {
   const B = window.AndroidBridge;

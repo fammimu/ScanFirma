@@ -1,4 +1,4 @@
-import { $, uid, clamp, esc, fmtDate, fmtTime, fmtWhen, toast, busy, isBusy, show, nav, sheet, ask, confirmBox, downloadBlob, nativeApp, nativeSend, bus } from './util.js';
+import { $, uid, clamp, esc, fmtDate, fmtTime, fmtWhen, toast, busy, isBusy, show, nav, sheet, ask, confirmBox, downloadBlob, nativeApp, nativeSend, versionLabel, bus } from './util.js';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdf.worker.min.js', import.meta.url).href;
 
@@ -919,7 +919,8 @@ function settingsSheet(){
     <button data-a="sigimg">${ICON.img}Aggiungi firma da immagine (PNG)</button>
     <button data-a="clrsig">${ICON.trash}Elimina firme e sigle salvate (${(SIGS.sign||[]).length+(SIGS.initial||[]).length})</button></div>
     <p class="small">L'app funziona offline: documenti e firme restano solo su questo dispositivo, nel browser. Se cancelli i dati del browser li perdi, quindi scarica i PDF che ti servono.</p>
-    <div class="acts"><button class="btn pri" data-a="ok">Salva</button></div>`);
+    <div class="acts"><button class="btn pri" data-a="ok">Salva</button></div>
+    <p class="small" style="text-align:center;margin:14px 0 0">Scanfirma &middot; ${esc(versionLabel())}</p>`);
   s.el.querySelector('#sFmt').value = S.dateFmt;
   s.el.onclick = async e=>{
     const a = e.target.closest('[data-a]')?.dataset.a; if (!a) return;

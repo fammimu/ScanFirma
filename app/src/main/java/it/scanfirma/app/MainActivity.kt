@@ -199,6 +199,14 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        /** Versione mostrata nelle impostazioni, es. "1.0 (12) debug". */
+        @JavascriptInterface
+        fun appVersion(): String = try {
+            val info = packageManager.getPackageInfo(packageName, 0)
+            val debug = (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+            "${info.versionName} (${info.longVersionCode})" + if (debug) " debug" else ""
+        } catch (e: Exception) { "?" }
+
         @JavascriptInterface
         fun setLandscape(on: Boolean) {
             runOnUiThread {
