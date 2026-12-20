@@ -246,19 +246,66 @@ async function renderPage(i){
   if (rendered.get(i) !== key) return;
   const old = wrap.querySelector('canvas'); wrap.replaceChild(c, old);
 }
-function setZoom(z){
-  const pages = $('#pages');
+function setZoom(z, focal){
+  const pages = $('#pages'), inner = $('#pagesIn');
   const rel = pages.scrollTop / Math.max(1, pages.scrollHeight);
   const relX = (pages.scrollLeft + pages.clientWidth/2) / Math.max(1, pages.scrollWidth);
+  const oldW = inner.offsetWidth || 1, oldH = inner.offsetHeight || 1;
   zoom = clamp(z, 1, 4);
   const bw = baseWidth()*zoom;
-  $('#pagesIn').style.width = bw+'px';
-  [...$('#pagesIn').children].forEach((w,i)=>{ const p=D.pages[i]; w.style.width=bw+'px'; w.style.height=(bw*p.h/p.w)+'px'; });
-  pages.scrollTop = rel * pages.scrollHeight;
-  pages.scrollLeft = relX * pages.scrollWidth - pages.clientWidth/2;
+  inner.style.width = bw+'px';
+  [...inner.children].forEach((w,i)=>{ const p=D.pages[i]; w.style.width=bw+'px'; w.style.height=(bw*p.h/p.w)+'px'; });
+  if (focal){
+    // mantiene fermo il punto sotto le dita (o sotto il cursore)
+    const ir = inner.getBoundingClientRect(), pr = pages.getBoundingClientRect();
+    const ox = focal.ox * inner.offsetWidth/oldW, oy = focal.oy * inner.offsetHeight/oldH;
+    pages.scrollLeft += (ir.left + ox) - (pr.left + focal.cx);
+    pages.scrollTop += (ir.top + oy) - (pr.top + focal.cy);
+  } else {
+    pages.scrollTop = rel * pages.scrollHeight;
+    pages.scrollLeft = relX * pages.scrollWidth - pages.clientWidth/2;
+  }
   rendered.clear();
-  [...$('#pagesIn').children].forEach(w=>{ obs.unobserve(w); obs.observe(w); });
+  [...inner.children].forEach(w=>{ obs.unobserve(w); obs.observe(w); });
 }
+/* punto di zoom: coordinate dello schermo rispetto al contenitore e alla colonna delle pagine */
+function focalAt(x, y){
+  const pr = $('#pages').getBoundingClientRect(), ir = $('#pagesIn').getBoundingClientRect();
+  return {cx:x-pr.left, cy:y-pr.top, ox:x-ir.left, oy:y-ir.top};
+}
+
+/* pinch to zoom (due dita) e Ctrl + rotellina (desktop) */
+(function(){
+  const pg = $('#pages'), inner = $('#pagesIn');
+  let pz = null;
+  const dist = t => Math.hypot(t[0].clientX-t[1].clientX, t[0].clientY-t[1].clientY);
+  pg.addEventListener('touchstart', e=>{
+    if (e.touches.length !== 2 || !D || nav.view!=='editor') return;
+    if (e.cancelable) e.preventDefault();
+    if (drag){ posItem(drag.el, Object.assign(drag.it, drag.o)); drag = null; }   // annulla il trascinamento di un elemento
+    const t = e.touches, f = focalAt((t[0].clientX+t[1].clientX)/2, (t[0].clientY+t[1].clientY)/2);
+    pz = Object.assign(f, {d0:Math.max(10, dist(t)), z0:zoom, s:1});
+    inner.style.transformOrigin = f.ox+'px '+f.oy+'px';
+  }, {passive:false});
+  pg.addEventListener('touchmove', e=>{
+    if (!pz || e.touches.length !== 2) return;
+    if (e.cancelable) e.preventDefault();
+    pz.s = clamp(dist(e.touches)/pz.d0, 1/pz.z0, 4/pz.z0);
+    inner.style.transform = 'scale('+pz.s+')';
+  }, {passive:false});
+  const end = e=>{
+    if (!pz || e.touches.length >= 2) return;
+    const f = pz; pz = null;
+    inner.style.transform = ''; inner.style.transformOrigin = '';
+    if (Math.abs(f.s-1) > 0.02) setZoom(f.z0*f.s, f);
+  };
+  pg.addEventListener('touchend', end); pg.addEventListener('touchcancel', end);
+  pg.addEventListener('wheel', e=>{
+    if (!e.ctrlKey || !D) return;
+    e.preventDefault();
+    setZoom(zoom*Math.exp(-e.deltaY*0.01), focalAt(e.clientX, e.clientY));
+  }, {passive:false});
+})();
 $('#zIn').onclick = ()=>setZoom(zoom*1.5);
 $('#zOut').onclick = ()=>setZoom(zoom/1.5);
 window.addEventListener('resize', ()=>{ if (D && nav.view==='editor') setZoom(zoom); });

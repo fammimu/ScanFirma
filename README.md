@@ -1,3 +1,5 @@
+<p align="center"><img src="icon.png" alt="ScanFirma" width="128"></p>
+
 # ScanFirma
 
 Scanner di documenti e firma PDF, **offline** e senza server: tutto resta sul dispositivo.
