@@ -22,6 +22,19 @@ Disponibile come PWA e come app Android (WebView con la PWA dentro).
 Servi la cartella `web/` da un hosting HTTPS (anche statico). Per provarla in locale:
 `cd web && python3 -m http.server 8000` e apri `http://localhost:8000`.
 
+### Pubblicazione automatica via FTP
+Il workflow `deploy-ftp.yml` carica `web/` sul tuo hosting a ogni push su `main` che modifica `web/` (o da Actions > *Deploy PWA via FTP* > Run workflow).
+Carica solo i file cambiati e aggiorna da solo la versione della cache offline. Secret da creare in *Settings > Secrets and variables > Actions*:
+
+| Secret | Valore |
+|---|---|
+| `FTP_SERVER` | indirizzo del server, es. `ftp.tuosito.it` |
+| `FTP_USERNAME` | utente FTP |
+| `FTP_PASSWORD` | password FTP |
+| `FTP_REMOTE_DIR` | cartella di destinazione terminata da `/`, es. `/public_html/scanfirma/` (se omesso: radice dell'account FTP) |
+
+Senza i secret il workflow salta il deploy senza errori. Il protocollo FTP semplice non cifra la password: se l'hosting supporta FTPS, cambia `protocol: ftp` in `protocol: ftps`.
+
 ## App Android
 Apri la cartella in Android Studio e usa *Build > Build APK(s)* (debug), oppure da terminale `./gradlew assembleDebug`.
 Richiede Android 10 (API 29) o superiore.
