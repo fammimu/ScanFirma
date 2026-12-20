@@ -302,3 +302,6 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .fm #imgPrev{flex:1;min-height:0;border:1px solid var(--line);border-radius:12px;display:flex;align-items:center;justify-content:center;padding:10px;text-align:center;
   background:repeating-conic-gradient(#e9ecf1 0 25%,#fff 0 50%) 0 0/16px 16px}
 .fm #imgPrev img{max-width:100%;max-height:100%;object-fit:contain}
+.fm .doc{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.fm .doc img{pointer-events:none}
+.fm .doc.pressing{transform:scale(.98);background:#e8f3f1;transition:transform .12s,background .12s}

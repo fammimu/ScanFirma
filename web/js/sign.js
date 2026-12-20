@@ -72,7 +72,37 @@ export async function renderSignHome(){
     <span class="chip ${d.status==='done'?'done':''}">${d.status==='done'?'Completato':'Bozza'}</span></div>
     <button class="ib" data-m="1" aria-label="Opzioni">${ICON.more}</button></div>`).join('');
 }
+async function duplicateDoc(d){
+  const t = await ask('Nome della copia', d.title+' (copia)'); if (!t) return;
+  const c = {...d, id:uid(), title:t.trim()||d.title, created:Date.now(), updated:Date.now(), status:'draft', out:null,
+    items: JSON.parse(JSON.stringify(d.items)), events:[{t:Date.now(), m:'Creato come copia di "'+d.title+'" da '+who()}]};
+  await DB.put(c); refreshHome(); toast('Copia creata');
+}
+/* tocco normale = apre; tocco lungo = duplica (parte al rilascio, cosi' il dito non chiude subito la finestra) */
+let lp = null, lpFired = false;
+const lpCancel = ()=>{ if (lp){ clearTimeout(lp.t); lp.card && lp.card.classList.remove('pressing'); lp = null; } };
+$('#docList').addEventListener('pointerdown', e=>{
+  const card = e.target.closest('.doc'); lpFired = false;
+  if (!card || e.target.closest('[data-m]') || (e.pointerType==='mouse' && e.button!==0)) return;
+  lpCancel();
+  lp = {x:e.clientX, y:e.clientY, id:card.dataset.id, card, ready:false, t:setTimeout(()=>{
+    if (!lp) return; lp.ready = true; card.classList.add('pressing');
+    try{ navigator.vibrate && navigator.vibrate(25); }catch(_){}
+  }, 500)};
+});
+$('#docList').addEventListener('pointermove', e=>{ if (lp && Math.hypot(e.clientX-lp.x, e.clientY-lp.y) > 10) lpCancel(); });
+$('#docList').addEventListener('pointerup', async ()=>{
+  if (!lp) return;
+  const {ready, id} = lp; lpCancel();
+  if (!ready) return;
+  lpFired = true;                       // il click che segue non deve aprire il documento
+  const d = await DB.get(id); if (d) duplicateDoc(d);
+});
+['pointercancel','pointerleave'].forEach(t=>$('#docList').addEventListener(t, lpCancel));
+$('#docList').addEventListener('scroll', lpCancel, true);
+$('#docList').addEventListener('contextmenu', e=>{ if (e.target.closest('.doc')) e.preventDefault(); });
 $('#docList').addEventListener('click', async e=>{
+  if (lpFired){ lpFired = false; return; }   // il click che segue un tocco lungo non apre il documento
   const card = e.target.closest('.doc'); if (!card) return;
   const id = card.dataset.id;
   if (e.target.closest('[data-m]')) return docMenu(id);
@@ -90,12 +120,7 @@ async function docMenu(id){
     const a = e.target.closest('[data-a]')?.dataset.a; if (!a) return;
     s.el.parentNode.remove();
     if (a==='ren'){ const t = await ask('Rinomina documento', d.title); if (t && t.trim()){ d.title=t.trim(); d.updated=Date.now(); await DB.put(d); refreshHome(); } }
-    if (a==='dup'){
-      const t = await ask('Nome della copia', d.title+' (copia)'); if (!t) return;
-      const c = {...d, id:uid(), title:t.trim()||d.title, created:Date.now(), updated:Date.now(), status:'draft', out:null,
-        items: JSON.parse(JSON.stringify(d.items)), events:[{t:Date.now(), m:'Creato come copia di "'+d.title+'" da '+who()}]};
-      await DB.put(c); refreshHome(); toast('Copia creata');
-    }
+    if (a==='dup') await duplicateDoc(d);
     if (a==='dl'){ downloadBlob(new Blob([d.out],{type:'application/pdf'}), outName(d)); }
     if (a==='hist') showHistory(d);
     if (a==='del'){ if (await confirmBox('Eliminare il documento?', 'Il documento "'+esc(d.title)+'" verrà rimosso da questo dispositivo.', 'Elimina', true)){ await DB.del(id); refreshHome(); } }
