@@ -7,3 +7,6 @@
 *.jks
 *.keystore
 !app/debug.keystore
+*.base64.txt
+tests/node_modules/
+tests/package-lock.json

@@ -1,0 +1,176 @@
+/* Test end-to-end di Scanfirma (Chromium + Playwright). Uso: cd tests && npm i && npx playwright install chromium && npm test */
+const { chromium } = require('playwright');
+const http = require('http'), fs = require('fs'), path = require('path');
+
+const ROOT = path.join(__dirname, '..', 'web');
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml' };
+const server = http.createServer((req, res) => {
+  let f = path.join(ROOT, decodeURIComponent(req.url.split('?')[0])); if (f.endsWith(path.sep)) f += 'index.html';
+  if (!f.startsWith(ROOT) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); return res.end(); }
+  res.writeHead(200, { 'Content-Type': TYPES[path.extname(f)] || 'application/octet-stream' }); fs.createReadStream(f).pipe(res);
+});
+
+const results = [];
+async function step(name, fn) {
+  const t = Date.now();
+  try { await fn(); results.push([name, true]); console.log(`  ok   ${name} (${Date.now() - t} ms)`); }
+  catch (e) { results.push([name, false]); console.log(`  FAIL ${name}\n       ${String(e.message || e).split('\n')[0]}`); }
+}
+const ok = (c, msg) => { if (!c) throw new Error(msg); };
+const wait = (p, ms) => p.waitForTimeout(ms);
+
+/** Pagina di testo con righe inclinate di 4 gradi, generata nel browser (nessun file esterno) */
+const makeSkewedJpeg = (p) => p.evaluate(() => {
+  const c = document.createElement('canvas'); c.width = 900; c.height = 1200; const x = c.getContext('2d');
+  x.fillStyle = '#fff'; x.fillRect(0, 0, 900, 1200); x.fillStyle = '#111'; x.font = '26px sans-serif';
+  for (let i = 0; i < 26; i++) x.fillText('Lorem ipsum dolor sit amet consectetur ' + i + ' adipiscing elit sed do', 60, 90 + i * 40);
+  const r = document.createElement('canvas'); r.width = 990; r.height = 1270; const y = r.getContext('2d');
+  y.fillStyle = '#fff'; y.fillRect(0, 0, 990, 1270); y.translate(495, 635); y.rotate(-4 * Math.PI / 180); y.drawImage(c, -450, -600);
+  return r.toDataURL('image/jpeg', .92).split(',')[1];
+});
+const makePdf = (p) => p.evaluate(async () => {
+  const d = await PDFLib.PDFDocument.create(); const pg = d.addPage([595, 842]);
+  pg.drawText('Documento di prova', { x: 60, y: 760, size: 24 });
+  const b = await d.save(); let s = ''; for (const v of b) s += String.fromCharCode(v); return btoa(s);
+});
+
+(async () => {
+  await new Promise((r) => server.listen(0, r));
+  const base = `http://localhost:${server.address().port}/index.html`;
+  const browser = await chromium.launch();
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, acceptDownloads: true });
+  const p = await ctx.newPage(); const errs = [];
+  p.on('pageerror', (e) => errs.push('pageerror: ' + e.message));
+  p.on('console', (m) => { if (m.type() === 'error' && !/favicon|ERR_FAILED|Failed to load resource/.test(m.text())) errs.push(m.text()); });
+  console.log('Scanfirma e2e su', base);
+
+  await step('il motore OpenCV si carica', async () => {
+    await p.goto(base);
+    await p.waitForFunction(() => document.querySelector('#cv-status').textContent.includes('Pronto'), null, { timeout: 120000 });
+  });
+
+  await step('la versione ha tre cifre (x.y.z)', async () => {
+    await p.click('#btnSettings'); await p.waitForSelector('#sName');
+    const t = await p.textContent('#modals .sheet');
+    ok(/Versione web \d+\.\d+\.\d+/.test(t), 'versione non trovata: ' + t.slice(-80));
+    await p.evaluate(() => document.querySelectorAll('#modals .ov').forEach((o) => o.remove()));
+  });
+
+  const jpeg = Buffer.from(await makeSkewedJpeg(p), 'base64');
+  await step('scansione: importa foto, ritaglio, documento', async () => {
+    await p.click('#btn-import'); await p.waitForSelector('#modals .ov');
+    const [fc] = await Promise.all([p.waitForEvent('filechooser'), p.click('#modals [data-a=scan]')]);
+    await fc.setFiles({ name: 'skew.jpg', mimeType: 'image/jpeg', buffer: jpeg });
+    await p.waitForSelector('#view-crop.active', { timeout: 30000 });
+    await p.click('#crop-full'); await p.click('#crop-ok');
+    await p.waitForSelector('#view-doc.active');
+    await p.waitForFunction(() => document.querySelector('#page-busy').hidden, null, { timeout: 60000 });
+  });
+
+  await step('inclinazione automatica: rileva circa 4 gradi e poi resta stabile', async () => {
+    await p.click('#t-adj'); await p.click('#adj-auto');
+    await p.waitForFunction(() => document.querySelector('#loader').hidden, null, { timeout: 30000 });
+    const v = +(await p.inputValue('#adj-skew'));
+    ok(Math.abs(v - 4) <= 1, 'angolo rilevato ' + v);
+    await p.waitForFunction(() => document.querySelector('#page-busy').hidden, null, { timeout: 60000 });
+    await p.click('#adj-auto'); await p.waitForFunction(() => document.querySelector('#loader').hidden, null, { timeout: 30000 }); await wait(p, 400);
+    ok(Math.abs(+(await p.inputValue('#adj-skew')) - v) <= 0.5, 'la seconda passata ha cambiato l\'angolo');
+  });
+
+  await step('pagine: duplica, sposta, elimina', async () => {
+    await p.waitForFunction(() => document.querySelector('#page-busy').hidden, null, { timeout: 60000 });
+    await p.click('#t-pages'); await p.click('[data-a=dup]'); await wait(p, 400);
+    ok((await p.textContent('#page-num')).trim() === '2 / 2', 'duplicazione');
+    await p.waitForFunction(() => document.querySelector('#page-busy').hidden, null, { timeout: 60000 });
+    await p.click('#t-pages'); await p.click('[data-a=back]'); await wait(p, 400);
+    ok((await p.textContent('#page-num')).trim() === '1 / 2', 'spostamento');
+    p.once('dialog', (d) => d.accept()); await p.click('#t-del'); await wait(p, 400);
+    ok((await p.textContent('#page-num')).trim() === '1 / 1', 'eliminazione');
+    await p.waitForFunction(() => document.querySelector('#page-busy').hidden, null, { timeout: 60000 });
+  });
+
+  await step('firma: testo + firma disegnata, PDF valido', async () => {
+    await p.click('#t-sign'); await p.waitForSelector('#view-editor.active', { timeout: 60000 }); await wait(p, 1200);
+    const box = await p.locator('#pagesIn .pw .layer').first().boundingBox();
+    await p.mouse.click(box.x + box.width * .3, box.y + box.height * .2);
+    await p.waitForSelector('#modals .ov'); await p.click('#modals [data-t=text]');
+    await p.waitForSelector('#askIn'); await p.fill('#askIn', 'Mario Rossi'); await p.click('#modals [data-a=ok]');
+    await p.waitForSelector('.it.tx');
+    await p.mouse.click(box.x + box.width * .45, box.y + box.height * .8);
+    await p.waitForSelector('#modals .ov'); await p.click('#modals [data-t=sign]'); await p.waitForSelector('.padfs');
+    const pad = await p.locator('#pad').boundingBox();
+    await p.mouse.move(pad.x + 40, pad.y + pad.height * .6); await p.mouse.down();
+    for (let i = 0; i < 30; i++) await p.mouse.move(pad.x + 40 + i * 8, pad.y + pad.height * .6 + Math.sin(i / 2) * 30);
+    await p.mouse.up(); await p.click('.padfs [data-a=ok]'); await p.waitForSelector('.it:not(.tx)');
+    await p.click('#edDone'); await p.waitForSelector('#modals .ov'); await p.click('#modals [data-a=ok]');
+    await p.waitForSelector('#view-done.active', { timeout: 60000 });
+    const [dl] = await Promise.all([p.waitForEvent('download'), p.click('#dnDl')]);
+    const f = await dl.path(); const head = fs.readFileSync(f).subarray(0, 5).toString();
+    ok(head === '%PDF-', 'il file scaricato non e\' un PDF');
+    await p.click('#dnBack'); await p.waitForSelector('#view-home.active');
+  });
+
+  await step('import PDF e apertura nell\'editor', async () => {
+    const pdf = Buffer.from(await makePdf(p), 'base64');
+    await p.click('.home-tab[data-tab=sign]');
+    await p.click('#btn-import'); await p.waitForSelector('#modals .ov');
+    const [fc] = await Promise.all([p.waitForEvent('filechooser'), p.click('#modals [data-a=sign]')]);
+    await fc.setFiles({ name: 'prova.pdf', mimeType: 'application/pdf', buffer: pdf });
+    await p.waitForSelector('#view-editor.active', { timeout: 30000 });
+    ok(await p.locator('#pagesIn .pw').count() === 1, 'pagine PDF');
+    await p.click('#edBack'); await p.waitForSelector('#view-home.active'); await p.waitForSelector('.doc');
+  });
+
+  await step('lista: ordinamento per nome', async () => {
+    await p.selectOption('#sortSel', 'name'); await wait(p, 300);
+    const t = await p.$$eval('.doc .t', (a) => a.map((x) => x.textContent));
+    const sorted = [...t].sort((a, b) => a.localeCompare(b, 'it', { numeric: true, sensitivity: 'base' }));
+    ok(JSON.stringify(t) === JSON.stringify(sorted), 'ordine: ' + t.join(' | '));
+    await p.selectOption('#sortSel', 'recent');
+  });
+
+  await step('long press duplica il documento, tocco breve lo apre, spostamento annulla', async () => {
+    const cdp = await ctx.newCDPSession(p); const r = await p.locator('.doc .t').first().boundingBox(); const x = r.x + 30, y = r.y + 5;
+    const n0 = await p.locator('.doc').count();
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y, id: 1 }] }); await wait(p, 800);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await p.waitForSelector('#askIn', { timeout: 3000 }); ok((await p.inputValue('#askIn')).endsWith('(copia)'), 'nome copia');
+    await p.click('#modals [data-a=ok]'); await wait(p, 500);
+    ok(await p.locator('.doc').count() === n0 + 1, 'copia non creata');
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y, id: 1 }] });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y + 40, id: 1 }] }); await wait(p, 800);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    ok(await p.locator('#askIn').count() === 0, 'lo spostamento non ha annullato');
+    await p.tap('.doc .t >> nth=0'); await p.waitForSelector('#view-editor.active'); await p.click('#edBack'); await p.waitForSelector('#view-home.active');
+  });
+
+  await step('testi salvati: categorie, filtro, riordino', async () => {
+    await p.click('#btnSettings'); await p.waitForSelector('#sName'); await p.click('[data-a=snips]'); await p.waitForSelector('[data-a=new]');
+    const add = async (l, t, c) => { await p.click('[data-a=new]'); for (const v of [l, t, c]) { await p.waitForSelector('#askIn'); await p.fill('#askIn', v); await p.click('#modals .ov:last-child [data-a=ok]'); } await wait(p, 200); };
+    await add('Codice fiscale', 'RSSMRA80A01H501U', 'Anagrafici'); await add('Telefono', '3331234567', 'Contatti'); await add('Nascita', '01/01/1980', 'Anagrafici');
+    await p.click('.chips button[data-c="Contatti"]');
+    ok(JSON.stringify(await p.$$eval('.snip b', (a) => a.map((x) => x.textContent))) === '["Telefono"]', 'filtro categoria');
+    await p.click('.chips button[data-c=""]'); await p.click('.snip [data-a=dn]'); await wait(p, 300);
+    ok((await p.$$eval('.snip b', (a) => a.map((x) => x.textContent)))[0] === 'Telefono', 'riordino');
+    await p.click('#modals [data-a=close]');
+  });
+
+  await step('backup: esporta, cancella tutto, importa', async () => {
+    const [dl] = await Promise.all([p.waitForEvent('download'), p.click('[data-a=bkexp]')]);
+    const file = path.join(require('os').tmpdir(), 'scanfirma-e2e-backup.json'); await dl.saveAs(file);
+    const bk = JSON.parse(fs.readFileSync(file, 'utf8')); ok(bk.app === 'scanfirma' && bk.settings.snippets.length === 3, 'contenuto backup');
+    await p.evaluate(() => new Promise((r) => { const q = indexedDB.deleteDatabase('scanfirma-signs'); q.onsuccess = q.onerror = q.onblocked = () => r(); }));
+    await p.reload(); await p.waitForFunction(() => document.querySelector('#cv-status').textContent.includes('Pronto'), null, { timeout: 120000 });
+    await p.click('#btnSettings'); await p.waitForSelector('#sName');
+    ok((await p.textContent('[data-a=snips]')).includes('(0)'), 'dati non cancellati');
+    const [fc] = await Promise.all([p.waitForEvent('filechooser'), p.click('[data-a=bkimp]')]); await fc.setFiles(file);
+    await wait(p, 700); await p.waitForSelector('#sName');
+    ok((await p.textContent('[data-a=snips]')).includes('(3)'), 'testi non ripristinati');
+  });
+
+  await browser.close(); server.close();
+  const failed = results.filter((r) => !r[1]).length;
+  if (errs.length) console.log('\nErrori in console:\n  ' + [...new Set(errs)].join('\n  '));
+  console.log(`\n${results.length - failed}/${results.length} test superati` + (errs.length ? ` (con ${errs.length} errori in console)` : ''));
+  process.exit(failed || errs.length ? 1 : 0);
+})().catch((e) => { console.error(e); process.exit(1); });

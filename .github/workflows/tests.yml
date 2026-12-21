@@ -1,0 +1,30 @@
+name: Test
+
+on:
+  push:
+    branches: [main]
+    paths: ['web/**', 'tests/**', '.github/workflows/tests.yml']
+  pull_request:
+    paths: ['web/**', 'tests/**']
+  workflow_dispatch:
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Installa Playwright e Chromium
+        working-directory: tests
+        run: |
+          npm install --no-audit --no-fund
+          npx playwright install --with-deps chromium
+      - name: Controllo sintassi JavaScript
+        run: |
+          for f in web/js/*.js; do node --input-type=module --check < "$f" || exit 1; done
+      - name: Test end-to-end
+        working-directory: tests
+        run: npm test

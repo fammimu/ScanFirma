@@ -207,6 +207,16 @@ class MainActivity : AppCompatActivity() {
             "${info.versionName} (${info.longVersionCode})" + if (debug) " debug" else ""
         } catch (e: Exception) { "?" }
 
+        /** Apre un link nel browser (solo GitHub, per scaricare gli aggiornamenti). */
+        @JavascriptInterface
+        fun openUrl(url: String) {
+            if (!url.startsWith("https://github.com/")) return
+            runOnUiThread {
+                try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                catch (_: Exception) { toast("Impossibile aprire il link") }
+            }
+        }
+
         @JavascriptInterface
         fun setLandscape(on: Boolean) {
             runOnUiThread {

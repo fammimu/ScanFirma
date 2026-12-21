@@ -1,7 +1,7 @@
 {
   "name": "Scanfirma - Scansiona e firma documenti",
   "short_name": "Scanfirma",
-  "description": "Scanner di documenti e firma PDF offline: fotocamera, ritaglio automatico, filtri, firma e testo sul PDF. Tutto resta sul dispositivo.",
+  "description": "Scanner di documenti e firma PDF offline: fotocamera, ritaglio e raddrizzamento automatici, filtri, firma disegnata o da immagine, testi salvati. Tutto resta sul dispositivo.",
   "lang": "it",
   "start_url": "./index.html",
   "scope": "./",

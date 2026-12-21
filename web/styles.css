@@ -315,3 +315,4 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .skew button{padding:4px 10px;border-radius:99px;background:var(--accent);color:#fff;font-size:12px}
 .fm .list button[disabled]{opacity:.35}
 .doc-tools .tool{min-width:0;flex:1;font-size:11px}
+.fm .search select{border:1px solid var(--line);border-radius:12px;padding:0 8px;background:#fff;font:inherit;font-size:13px;color:var(--ink)}

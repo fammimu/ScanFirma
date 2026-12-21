@@ -1,4 +1,4 @@
-import { $, uid, clamp, esc, fmtDate, fmtTime, fmtWhen, toast, busy, isBusy, show, nav, sheet, ask, confirmBox, downloadBlob, nativeApp, nativeSend, versionLabel, bus } from './util.js';
+import { $, uid, clamp, esc, fmtDate, fmtTime, fmtWhen, toast, busy, isBusy, show, nav, sheet, ask, confirmBox, downloadBlob, nativeApp, nativeSend, versionLabel, checkUpdate, openExternal, bus } from './util.js';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdf.worker.min.js', import.meta.url).href;
 
@@ -27,7 +27,7 @@ const DB = {
   kget(k){ return this.db ? this.req('kv','readonly',s=>s.get(k)) : Promise.resolve(this.mem.kv.get(k)); },
   kset(k,v){ return this.db ? this.req('kv','readwrite',s=>s.put(v,k)) : Promise.resolve(this.mem.kv.set(k,v)); }
 };
-let S = {name:'', initials:'', dateFmt:'short', stamp:false, color:'#14213d', snippets:[]};
+let S = {name:'', initials:'', dateFmt:'short', stamp:false, color:'#14213d', snippets:[], sort:'recent'};
 let SIGS = {sign:[], initial:[]};
 const saveS = () => DB.kset('settings', S);
 const saveSigs = () => DB.kset('sigs', SIGS);
@@ -49,6 +49,7 @@ const ICON = {
   dl:'<svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>',
   note:'<svg viewBox="0 0 24 24"><path d="M5 4h14v16H5z"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>',
   img:'<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M4 18l5-5 3 3 3-3 5 5"/></svg>',
+  share:'<svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.2 10.8l7.6-3.6M8.2 13.2l7.6 3.6"/></svg>',
   more:'<svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg>'
 };
 
@@ -56,7 +57,10 @@ const ICON = {
 let filt = 'all';
 export async function renderSignHome(){
   const q = $('#q').value.trim().toLowerCase();
-  let docs = (await DB.all()).sort((a,b)=>b.updated-a.updated);
+  const sort = $('#sortSel').value || 'recent';
+  let docs = (await DB.all()).sort(sort==='name' ? (a,b)=>a.title.localeCompare(b.title,'it',{numeric:true,sensitivity:'base'})
+    : sort==='status' ? (a,b)=>(a.status===b.status ? b.updated-a.updated : a.status==='draft' ? -1 : 1)
+    : (a,b)=>b.updated-a.updated);
   const tot = docs.length;
   docs = docs.filter(d => (filt==='all' || d.status===filt) && (!q || d.title.toLowerCase().includes(q)));
   const box = $('#docList');
@@ -108,12 +112,21 @@ $('#docList').addEventListener('click', async e=>{
   if (e.target.closest('[data-m]')) return docMenu(id);
   openDoc(id);
 });
+async function shareOut(d){
+  const blob = new Blob([d.out],{type:'application/pdf'}), name = outName(d);
+  try{
+    if (nativeApp()) { await nativeSend(blob, name, 'share'); return; }
+    const file = new File([blob], name, {type:'application/pdf'});
+    if (navigator.canShare && navigator.canShare({files:[file]})) { await navigator.share({files:[file], title:d.title}); return; }
+  }catch(e){ if (e && e.name==='AbortError') return; console.error(e); }
+  downloadBlob(blob, name); toast('Condivisione non disponibile: file scaricato');
+}
 async function docMenu(id){
   const d = await DB.get(id);
   const s = sheet(`<h2>${esc(d.title)}</h2><div class="list">
     <button data-a="ren">${ICON.pen}Rinomina</button>
     <button data-a="dup">${ICON.copy}Duplica (usa come modello)</button>
-    ${d.status==='done'?`<button data-a="dl">${ICON.dl}Scarica PDF firmato</button>`:''}
+    ${d.status==='done'?`<button data-a="dl">${ICON.dl}Scarica PDF firmato</button><button data-a="shr">${ICON.share}Condividi PDF firmato</button>`:''}
     <button data-a="hist">${ICON.clock}Cronologia</button>
     <button data-a="del" class="red">${ICON.trash}Elimina</button></div>`);
   s.el.onclick = async e=>{
@@ -122,11 +135,13 @@ async function docMenu(id){
     if (a==='ren'){ const t = await ask('Rinomina documento', d.title); if (t && t.trim()){ d.title=t.trim(); d.updated=Date.now(); await DB.put(d); refreshHome(); } }
     if (a==='dup') await duplicateDoc(d);
     if (a==='dl'){ downloadBlob(new Blob([d.out],{type:'application/pdf'}), outName(d)); }
+    if (a==='shr') await shareOut(d);
     if (a==='hist') showHistory(d);
     if (a==='del'){ if (await confirmBox('Eliminare il documento?', 'Il documento "'+esc(d.title)+'" verrà rimosso da questo dispositivo.', 'Elimina', true)){ await DB.del(id); refreshHome(); } }
   };
 }
 $('#q').oninput = renderSignHome;
+$('#sortSel').onchange = ()=>{ S.sort = $('#sortSel').value; saveS(); renderSignHome(); };
 $('#filt').onclick = e=>{ const b=e.target.closest('button'); if(!b) return; filt=b.dataset.f; $('#filt').querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b)); refreshHome(); };
 $('#fPick').onchange = e=>{ importSignFiles([...e.target.files]); e.target.value=''; };
 $('#btnSettings').onclick = settingsSheet;
@@ -999,6 +1014,24 @@ function showHistory(d){
     <div class="acts"><button class="btn" onclick="this.closest('.ov').remove()">Chiudi</button></div>`);
 }
 
+/* ---------- aggiornamenti (solo app Android) ---------- */
+async function updateFlow(manual){
+  try{
+    if (manual) busy(true,'Controllo aggiornamenti...');
+    const u = await checkUpdate();
+    if (manual) busy(false);
+    if (u.newer){
+      if (!manual){ toast('Nuova versione '+u.latest+' disponibile: Impostazioni > Controlla aggiornamenti', 6000); return; }
+      if (await confirmBox('Versione '+esc(u.latest)+' disponibile','Hai la '+esc(u.current)+'. Si aprirà la pagina per scaricare l\'APK: i tuoi dati restano se l\'APK è firmato con la stessa chiave.','Scarica')) openExternal(u.url);
+    } else if (manual) toast('Hai già l\'ultima versione ('+u.current+')');
+  }catch(e){ if (manual){ busy(false); toast('Impossibile controllare gli aggiornamenti (repository privato o rete assente)', 4500); } }
+}
+function autoUpdateCheck(){
+  if (!nativeApp()) return;
+  try{ const last = +localStorage.getItem('sf-upd')||0; if (Date.now()-last < 864e5) return; localStorage.setItem('sf-upd', String(Date.now())); }catch(_){}
+  setTimeout(()=>updateFlow(false), 4000);
+}
+
 /* ---------- settings ---------- */
 function settingsSheet(){
   const s = sheet(`<h2>Impostazioni</h2>
@@ -1009,6 +1042,7 @@ function settingsSheet(){
     <label class="ck"><input type="checkbox" id="sStamp" ${S.stamp?'checked':''}> Aggiungi data e ora sotto ogni firma</label>
     <div class="list"><button data-a="snips">${ICON.note}Testi salvati (${(S.snippets||[]).length})</button>
     <button data-a="sigimg">${ICON.img}Aggiungi firma da immagine (PNG)</button>
+    ${nativeApp()?`<button data-a="upd">${ICON.dl}Controlla aggiornamenti</button>`:''}
     <button data-a="bkexp">${ICON.dl}Esporta backup (firme e testi)</button>
     <button data-a="bkimp">${ICON.file}Importa backup</button>
     <button data-a="clrsig">${ICON.trash}Elimina firme e sigle salvate (${(SIGS.sign||[]).length+(SIGS.initial||[]).length})</button></div>
@@ -1019,6 +1053,7 @@ function settingsSheet(){
   s.el.onclick = async e=>{
     const a = e.target.closest('[data-a]')?.dataset.a; if (!a) return;
     if (a==='snips'){ snippetsSheet(null); return; }
+    if (a==='upd'){ await updateFlow(true); return; }
     if (a==='bkexp'){ await exportBackup(); return; }
     if (a==='bkimp'){ if (await importBackup()){ s.el.parentNode.remove(); settingsSheet(); } return; }
     if (a==='sigimg'){ await addSigFromImage(); const b = s.el.querySelector('[data-a=clrsig]'); if (b) b.lastChild.textContent = 'Elimina firme e sigle salvate ('+((SIGS.sign||[]).length+(SIGS.initial||[]).length)+')'; return; }
@@ -1036,7 +1071,9 @@ export async function initSign(){
   await DB.open();
   try{ S = Object.assign(S, await DB.kget('settings')||{}); SIGS = Object.assign(SIGS, await DB.kget('sigs')||{}); }catch(_){}
   if (!DB.db) toast('Archivio non disponibile: i documenti non verranno conservati alla chiusura', 4500);
+  $('#sortSel').value = S.sort||'recent';
   renderSignHome();
+  autoUpdateCheck();
   bus.renderSignHome = renderSignHome;
   bus.settings = settingsSheet;
   bus.pickSignFiles = () => $('#fPick').click();

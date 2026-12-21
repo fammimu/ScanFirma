@@ -92,7 +92,7 @@ export function confirmBox(title, msg, okLabel = 'Conferma', danger = false) {
 export const nativeApp = () => window.AndroidBridge || null;
 
 /** Versione della PWA (nell'app Android si mostra invece quella dell'APK) */
-export const WEB_VERSION = '1.1';
+export const WEB_VERSION = '1.0.2';
 export function versionLabel() {
   try { if (nativeApp()) return 'Versione ' + window.AndroidBridge.appVersion(); } catch (_) { /* ignora */ }
   return 'Versione web ' + WEB_VERSION;
@@ -121,4 +121,31 @@ export function downloadBlob(blob, name) {
   a.href = u; a.download = name; document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(u), 60000);
   toast('Download di ' + name + ' avviato');
+}
+
+/* ---------- aggiornamenti dell'app Android (release su GitHub) ---------- */
+export const REPO = 'fammimu/ScanFirma';
+const verParts = (v) => ((String(v).match(/\d+(?:\.\d+){0,2}/) || ['0'])[0]).split('.').map(Number);
+/** > 0 se a e' piu' recente di b */
+export function cmpVer(a, b) {
+  const x = verParts(a), y = verParts(b);
+  for (let i = 0; i < 3; i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; }
+  return 0;
+}
+export const currentVersion = () => {
+  try { if (nativeApp()) return String(window.AndroidBridge.appVersion()).split(' ')[0]; } catch (_) { /* ignora */ }
+  return WEB_VERSION;
+};
+/** Legge l'ultima release pubblicata. Lancia un errore se non raggiungibile (es. repository privato). */
+export async function checkUpdate() {
+  const r = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers: { Accept: 'application/vnd.github+json' }, cache: 'no-store' });
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  const j = await r.json();
+  const apk = (j.assets || []).find((a) => /\.apk$/i.test(a.name));
+  const current = currentVersion();
+  return { current, latest: String(j.tag_name || '').replace(/^v/, ''), newer: cmpVer(j.tag_name, current) > 0, url: (apk && apk.browser_download_url) || j.html_url };
+}
+export function openExternal(url) {
+  const B = nativeApp();
+  if (B && B.openUrl) B.openUrl(url); else window.open(url, '_blank', 'noopener');
 }

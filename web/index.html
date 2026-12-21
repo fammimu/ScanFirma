@@ -8,6 +8,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Scanfirma">
+  <meta name="description" content="Scanner di documenti e firma PDF offline. Tutto resta sul dispositivo.">
   <title>Scanfirma</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png">
@@ -60,7 +61,7 @@
     </main>
 
     <main class="home-main fm" id="tab-sign">
-      <div class="search"><input id="q" type="search" placeholder="Cerca documenti"></div>
+      <div class="search"><input id="q" type="search" placeholder="Cerca documenti"><select id="sortSel" aria-label="Ordina"><option value="recent">Recenti</option><option value="name">Nome</option><option value="status">Stato</option></select></div>
       <div class="seg" id="filt"><button data-f="all" class="on">Tutti</button><button data-f="draft">Bozze</button><button data-f="done">Completati</button></div>
       <div id="docList"></div>
     </main>

@@ -3,31 +3,47 @@
 # ScanFirma
 
 Scanner di documenti e firma PDF, **offline** e senza server: tutto resta sul dispositivo.
-Disponibile come PWA e come app Android (WebView con la PWA dentro).
+Si usa come PWA nel browser e come app Android (una WebView che contiene la stessa PWA).
+
+**Versione attuale: 1.0.2** · la versione appare in *Impostazioni* (nell'app Android anche il numero di build).
 
 ## Funzioni
-- **Scansione:** fotocamera, rilevamento automatico dei bordi (OpenCV), prospettiva, filtri, PDF/JPEG/PNG.
-- **Firma:** firma disegnata, scritta o da immagine PNG (sfondo trasparente o rimosso in automatico),
-  sigla, testo, nome, data, croce/spunta, **testi salvati** (codice fiscale, data di nascita...).
-- **Pagine:** sposta avanti/indietro, duplica, elimina; **correzione dell'inclinazione** manuale o automatica (Regola → Inclinazione → Auto).
-- **Testi salvati** con categorie, ricerca e riordino.
-- **Backup:** Impostazioni → Esporta/Importa backup (firme, testi, preferenze) in un file `.json`.
-- Dalla scansione il pulsante **Firma** apre direttamente l'editor.
+- **Scansione:** fotocamera o foto dalla galleria, rilevamento automatico dei bordi (OpenCV), correzione della prospettiva, filtri, esportazione in PDF, JPEG o PNG.
+- **Pagine:** sposta avanti o indietro, duplica, ruota, elimina; **correzione dell'inclinazione** manuale o automatica (Regola > Inclinazione > Auto).
+- **Firma:** disegnata, scritta o da immagine PNG (sfondo trasparente o rimosso in automatico), sigla, testo, nome, data, croce e spunta. Dalla scansione il pulsante *Firma* apre direttamente l'editor; si possono firmare anche PDF e foto importati.
+- **Testi salvati:** codice fiscale, data di nascita, indirizzo... con categorie, ricerca e riordino, da inserire nel documento con un tocco.
+- **Lista documenti:** ricerca, ordinamento (recenti, nome, stato), **tocco prolungato per duplicare**, rinomina, condivisione del PDF firmato, cronologia.
+- **Editor:** zoom con i pulsanti +/- e con il pizzico (pinch-to-zoom), annulla/ripeti.
+- **Backup:** *Impostazioni > Esporta backup* salva firme, testi e preferenze in un file `.json`; *Importa backup* li ripristina e li unisce a quelli esistenti.
+- **Aggiornamenti (app Android):** controllo delle nuove release su GitHub, automatico una volta al giorno o a richiesta da *Impostazioni*. Funziona se le release sono leggibili pubblicamente.
+
+I dati (documenti, firme, testi) restano nel browser o nell'app: cancellare i dati del browser li elimina, quindi usa il backup.
 
 ## Struttura
 | Cartella | Contenuto |
 |---|---|
-| `web/` | La PWA (HTML/JS/CSS, OpenCV, pdf.js, pdf-lib). Unica copia dei sorgenti web. |
+| `web/` | La PWA (HTML, JS, CSS, OpenCV, pdf.js, pdf-lib). Unica copia dei sorgenti web. |
 | `app/` | App Android (Kotlin): carica `web/` da `https://appassets.androidplatform.net/assets/`. |
-| `.github/workflows/` | Build dell'APK firmato e pubblicazione della release. |
+| `tests/` | Test end-to-end (Playwright + Chromium). |
+| `tools/` | Script di utilita', ad esempio per creare la chiave di release. |
+| `.github/workflows/` | Build APK, release firmata, deploy FTP, test, build di OpenCV compatto. |
+
+## Workflow GitHub Actions
+| Workflow | Quando | Cosa fa |
+|---|---|---|
+| `tests.yml` | push e pull request su `web/` o `tests/` | controlla la sintassi e lancia i test end-to-end |
+| `android-debug.yml` | push | compila l'APK di debug (artifact `app-debug`), firmato con una chiave fissa del repository |
+| `android-release.yml` | tag `v*.*.*` o avvio manuale | compila l'APK firmato con la tua chiave e lo allega alla release |
+| `deploy-ftp.yml` | push su `main` che modifica `web/` | carica la PWA sul tuo hosting via FTP |
+| `build-opencv-mini.yml` | solo avvio manuale | compila un `opencv.js` leggero (core + imgproc) |
 
 ## PWA
-Servi la cartella `web/` da un hosting HTTPS (anche statico). Per provarla in locale:
-`cd web && python3 -m http.server 8000` e apri `http://localhost:8000`.
+Servi la cartella `web/` da un hosting **HTTPS**: senza HTTPS il browser blocca la fotocamera e il funzionamento offline.
+Per provarla in locale: `cd web && python3 -m http.server 8000` e apri `http://localhost:8000`.
 
 ### Pubblicazione automatica via FTP
-Il workflow `deploy-ftp.yml` carica `web/` sul tuo hosting a ogni push su `main` che modifica `web/` (o da Actions > *Deploy PWA via FTP* > Run workflow).
-Carica solo i file cambiati e aggiorna da solo la versione della cache offline. Secret da creare in *Settings > Secrets and variables > Actions*:
+Il workflow `deploy-ftp.yml` carica solo i file cambiati e aggiorna da solo la versione della cache offline.
+Secret da creare in *Settings > Secrets and variables > Actions*:
 
 | Secret | Valore |
 |---|---|
@@ -36,29 +52,41 @@ Carica solo i file cambiati e aggiorna da solo la versione della cache offline. 
 | `FTP_PASS` | password FTP |
 | `FTP_REMOTE_DIR` | cartella di destinazione terminata da `/`, es. `/public_html/scanfirma/` (se omesso: radice dell'account FTP) |
 
-Senza i secret il workflow salta il deploy senza errori. Il protocollo FTP semplice non cifra la password: se l'hosting supporta FTPS, cambia `protocol: ftp` in `protocol: ftps`.
+Senza i secret il workflow salta il deploy. L'FTP semplice non cifra la password: se l'hosting supporta FTPS, cambia `protocol: ftp` in `protocol: ftps`.
+Alcuni hosting (AlterVista) bloccano l'FTP per Paese: autorizza gli Stati Uniti nel pannello di controllo.
 
 ## App Android
-Apri la cartella in Android Studio e usa *Build > Build APK(s)* (debug), oppure da terminale `./gradlew assembleDebug`.
+Apri la cartella in Android Studio e usa *Build > Build APK(s)*, oppure da terminale `./gradlew assembleDebug`.
 Richiede Android 10 (API 29) o superiore.
 
-### Release firmata con GitHub Actions
-Crea una chiave: `keytool -genkeypair -v -keystore release.jks -alias scanfirma -keyalg RSA -keysize 2048 -validity 10000`
-e salva in *Settings > Secrets and variables > Actions*:
+**Versione:** `versionName` viene dal tag (`v1.0.2` > `1.0.2`), `versionCode` dal numero di esecuzione del workflow. Senza tag vale `1.0.2`.
 
-| Secret | Valore |
-|---|---|
-| `ANDROID_KEYSTORE_BASE64` | `base64 -w0 release.jks` |
-| `ANDROID_KEYSTORE_PASSWORD` | password dell'archivio |
-| `ANDROID_KEY_ALIAS` | alias (es. `scanfirma`) |
-| `ANDROID_KEY_PASSWORD` | password della chiave |
+### Release firmata
+1. Crea la chiave sul tuo computer: `bash tools/crea-chiave-release.sh` (serve `keytool`, incluso in Android Studio). Lo script ti guida e prepara i valori per i secret.
+2. In *Settings > Secrets and variables > Actions* crea:
 
-Poi pubblica un tag `v1.0.0` (o avvia il workflow a mano): l'APK firmato viene allegato alla release.
-Conserva la chiave: serve per tutti gli aggiornamenti.
+   | Secret | Valore |
+   |---|---|
+   | `ANDROID_KEYSTORE_BASE64` | contenuto del file `.jks` in base64 (lo prepara lo script) |
+   | `ANDROID_KEYSTORE_PASSWORD` | password dell'archivio |
+   | `ANDROID_KEY_ALIAS` | alias (es. `scanfirma`) |
+   | `ANDROID_KEY_PASSWORD` | password della chiave |
+
+3. Pubblica un tag: `git tag v1.0.2 && git push origin v1.0.2`. L'APK firmato viene allegato alla release.
+
+Conserva il file `.jks` e le password: servono per **tutti** gli aggiornamenti, e se li perdi non potrai piu' aggiornare l'app installata.
+Un APK di release non si installa sopra uno di debug (chiavi diverse): al primo passaggio serve disinstallare, quindi esporta prima il backup.
+
+## Test
+```
+cd tests
+npm install
+npx playwright install chromium
+npm test
+```
+I test avviano un piccolo server locale su `web/` e provano scansione, inclinazione, pagine, firma e PDF, import PDF, ordinamento, tocco prolungato, testi salvati e backup.
 
 ## Nota su OpenCV
 `web/vendor/opencv.js` e' la build con WebAssembly incorporato (circa 10 MB), con `/dev/stdin|stdout|stderr` corretti.
-
-Per una versione piu' leggera (solo `core` + `imgproc`, quanto serve a Scanfirma) lancia il workflow
-**Build OpenCV.js compatto** da Actions: l'artifact `opencv-mini` sostituisce `web/vendor/opencv.js`
-(oppure spunta "commit" per salvarlo direttamente nel repository).
+Per una versione piu' leggera (solo `core` + `imgproc`, quanto serve a Scanfirma) lancia il workflow **Build OpenCV.js compatto** da Actions:
+l'artifact `opencv-mini` sostituisce `web/vendor/opencv.js`, oppure spunta "commit" per salvarlo direttamente nel repository.
