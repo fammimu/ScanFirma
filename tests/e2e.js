@@ -2,7 +2,7 @@
 const { chromium } = require('playwright');
 const http = require('http'), fs = require('fs'), path = require('path');
 
-const ROOT = path.join(__dirname, '..', 'web');
+const ROOT = process.env.WEB_ROOT || path.join(__dirname, '..', 'web');
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml' };
 const server = http.createServer((req, res) => {
   let f = path.join(ROOT, decodeURIComponent(req.url.split('?')[0])); if (f.endsWith(path.sep)) f += 'index.html';
@@ -47,6 +47,14 @@ const makePdf = (p) => p.evaluate(async () => {
   await step('il motore OpenCV si carica', async () => {
     await p.goto(base);
     await p.waitForFunction(() => document.querySelector('#cv-status').textContent.includes('Pronto'), null, { timeout: 120000 });
+  });
+
+  await step('service worker: precache completo e avvio offline', async () => {
+    await p.evaluate(() => navigator.serviceWorker.ready);
+    await p.waitForFunction(async () => (await caches.keys()).length > 0 && (await (await caches.open((await caches.keys())[0])).keys()).length >= 15, null, { timeout: 60000 });
+    await ctx.setOffline(true);
+    await p.reload(); await p.waitForFunction(() => document.querySelector('#cv-status').textContent.includes('Pronto'), null, { timeout: 120000 });
+    await ctx.setOffline(false);
   });
 
   await step('la versione ha tre cifre (x.y.z)', async () => {

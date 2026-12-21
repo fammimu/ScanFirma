@@ -113,7 +113,7 @@ const fullCorners = () => [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }, { x: 
  * Rileva il contorno del documento. Restituisce 4 angoli normalizzati (0..1) oppure null.
  * Combina più strategie (bordi Canny, soglia Otsu, canale di saturazione) e sceglie il quadrilatero convesso più grande.
  */
-function detectQuad(source, maxSide = 520) {
+export function detectQuad(source, maxSide = 520) {
   const cv = window.cv;
   const W = source.width || source.videoWidth, H = source.height || source.videoHeight;
   const scale = Math.min(1, maxSide / Math.max(W, H));
@@ -133,7 +133,77 @@ function detectQuad(source, maxSide = 520) {
   const closed = M(new cv.Mat()); cv.morphologyEx(blur, closed, cv.MORPH_CLOSE, kernel);
 
   const imgArea = w * h;
-  let best = null;
+  const cands = [];
+  const G = blur.data;
+  // canale di saturazione: un foglio e' poco saturo
+  const rgb = M(new cv.Mat()); cv.cvtColor(src, rgb, cv.COLOR_RGBA2RGB);
+  const hsv = M(new cv.Mat()); cv.cvtColor(rgb, hsv, cv.COLOR_RGB2HSV);
+  const ch = M(new cv.MatVector()); cv.split(hsv, ch);
+  const sat = ch.get(1); mats.push(sat);
+  cv.GaussianBlur(sat, sat, new cv.Size(7, 7), 0);
+  const SAT = sat.data;
+  // media di `arr` lungo il perimetro del quadrilatero scalato di f dal centro (f<1 dentro, f>1 fuori);
+  // con `drop` si scarta il lato peggiore ('hi': il piu' scuro, 'lo': il piu' saturo), per tollerare una fascia scura sul bordo (intestazione, dito)
+  const sampleRing = (o, f, arr, drop) => {
+    const cx = (o[0].x + o[1].x + o[2].x + o[3].x) / 4, cy = (o[0].y + o[1].y + o[2].y + o[3].y) / 4;
+    const q = o.map((p) => ({ x: cx + (p.x - cx) * f, y: cy + (p.y - cy) * f }));
+    const side = [];
+    for (let i = 0; i < 4; i++) {
+      let t = 0, n = 0;
+      for (let k = 1; k <= 6; k++) {
+        const u = k / 7, A = q[i], B = q[(i + 1) % 4];
+        const x = Math.round(A.x + (B.x - A.x) * u), y = Math.round(A.y + (B.y - A.y) * u);
+        if (x < 0 || y < 0 || x >= w || y >= h) continue;
+        t += arr[y * w + x]; n++;
+      }
+      if (n >= 2) side.push(t / n);
+    }
+    if (side.length < 3) return null;
+    side.sort((a, b) => a - b);
+    const use = drop === 'hi' ? side.slice(1) : drop === 'lo' ? side.slice(0, -1) : side;
+    return use.reduce((a, b) => a + b, 0) / use.length;
+  };
+  const paperLike = (o) => {
+    // si guarda cio' che c'e' subito dentro e subito fuori dal bordo (cosi' un foglio sopra un libro non si confonde col libro)
+    const inG = sampleRing(o, 0.93, G, 'hi'), inS = sampleRing(o, 0.93, SAT, 'lo');
+    const o1 = sampleRing(o, 1.07, G), o2 = sampleRing(o, 1.14, G);
+    const outG = o1 !== null && o2 !== null ? (o1 + o2) / 2 : (o1 ?? o2);
+    if (inG === null) return 0.5;
+    let m = Math.max(0.25, 1 - 1.2 * (inS / 255));                // colorato: meno probabile che sia carta
+    if (outG !== null) m *= Math.max(0.35, Math.min(1.5, 1 + (inG - outG) / 120));   // piu' chiaro dello sfondo: meglio
+    m *= 0.6 + 0.4 * Math.min(1, inG / 150);                      // carta scura improbabile
+    return m;
+  };
+  // Quanto bene un quadrilatero segue un vero bordo nell'immagine: ogni lato deve avere un salto di luminosita'
+  const edgeSupport = (o) => {
+    let worst = 1, mean = 0;
+    for (let i = 0; i < 4; i++) {
+      const p0 = o[i], p1 = o[(i + 1) % 4], dx = p1.x - p0.x, dy = p1.y - p0.y, len = Math.hypot(dx, dy) || 1;
+      const nx = -dy / len * 4, ny = dx / len * 4;
+      let ok = 0, sum = 0, n = 0;
+      for (let t = 0.08; t <= 0.92; t += 0.06) {
+        const x = p0.x + dx * t, y = p0.y + dy * t;
+        const x1 = Math.round(x + nx), y1 = Math.round(y + ny), x2 = Math.round(x - nx), y2 = Math.round(y - ny);
+        if (x1 < 0 || y1 < 0 || x2 < 0 || y2 < 0 || x1 >= w || x2 >= w || y1 >= h || y2 >= h) { n++; ok += 0.5; continue; }  // lato sul bordo del frame
+        const d = Math.abs(G[y1 * w + x1] - G[y2 * w + x2]); sum += d; if (d > 7) ok++; n++;
+      }
+      const sup = n ? ok / n : 0; worst = Math.min(worst, sup); mean += sup / 4;
+    }
+    return 0.7 * worst + 0.3 * mean;
+  };
+  // 1 se i lati opposti sono simili e gli angoli vicini a 90 gradi (con tolleranza per la prospettiva)
+  const rectness = (o) => {
+    const L = (i) => Math.hypot(o[(i + 1) % 4].x - o[i].x, o[(i + 1) % 4].y - o[i].y);
+    const r1 = Math.min(L(0), L(2)) / Math.max(L(0), L(2)), r2 = Math.min(L(1), L(3)) / Math.max(L(1), L(3));
+    let dev = 0;
+    for (let i = 0; i < 4; i++) {
+      const a = o[(i + 3) % 4], c = o[i], d = o[(i + 1) % 4];
+      const v1x = a.x - c.x, v1y = a.y - c.y, v2x = d.x - c.x, v2y = d.y - c.y;
+      const ang = Math.acos(Math.max(-1, Math.min(1, (v1x * v2x + v1y * v2y) / ((Math.hypot(v1x, v1y) * Math.hypot(v2x, v2y)) || 1)))) * 180 / Math.PI;
+      dev = Math.max(dev, Math.abs(ang - 90));
+    }
+    return Math.max(0.05, Math.min(r1, r2)) * Math.max(0.1, 1 - dev / 60);
+  };
   const consider = (bin) => {
     const contours = new cv.MatVector(), hier = new cv.Mat();
     cv.findContours(bin, contours, hier, cv.RETR_LIST, cv.CHAIN_APPROX_SIMPLE);
@@ -142,21 +212,28 @@ function detectQuad(source, maxSide = 520) {
       const hull = new cv.Mat();
       cv.convexHull(cnt, hull, false, true);
       const area = cv.contourArea(hull);
-      if (area > imgArea * 0.12 && (!best || area > best.area * 0.9)) {
+      if (area > imgArea * 0.10) {
         const peri = cv.arcLength(hull, true);
-        for (const eps of [0.02, 0.03, 0.045, 0.06]) {
+        let pts = null;
+        for (const eps of [0.015, 0.025, 0.04, 0.06]) {
           const ap = new cv.Mat();
           cv.approxPolyDP(hull, ap, eps * peri, true);
-          if (ap.rows === 4) {
-            const pts = [];
-            for (let k = 0; k < 4; k++) pts.push({ x: ap.data32S[k * 2], y: ap.data32S[k * 2 + 1] });
-            const o = orderPts(pts);
-            const a = polyArea(o);
-            if (isConvexQuad(o) && a < imgArea * 0.995 && (!best || a > best.area)) best = { pts: o, area: a };
-            ap.delete();
-            break;
-          }
+          if (ap.rows === 4) { pts = []; for (let k = 0; k < 4; k++) pts.push({ x: ap.data32S[k * 2], y: ap.data32S[k * 2 + 1] }); ap.delete(); break; }
           ap.delete();
+        }
+        if (!pts) {                       // contorno irregolare (dito, ombra): rettangolo minimo se il contorno gli assomiglia
+          const rr = cv.minAreaRect(hull), rp = cv.RotatedRect.points(rr);
+          const ra = rr.size.width * rr.size.height;
+          if (ra > 0 && area / ra > 0.85) pts = rp.map((q) => ({ x: Math.round(q.x), y: Math.round(q.y) }));
+        }
+        if (pts) {
+          const o = orderPts(pts), a = polyArea(o);
+          const onFrame = o.filter((q) => (q.x < 3 || q.x > w - 4) && (q.y < 3 || q.y > h - 4)).length;   // angoli sugli angoli del frame: e' il frame stesso
+          if (isConvexQuad(o) && a > imgArea * 0.10 && a < imgArea * 0.99 && onFrame < 3) {
+            const sup = edgeSupport(o), rc = rectness(o);
+            const score = Math.pow(a / imgArea, 0.35) * sup * rc * paperLike(o);
+            if (sup > 0.45 && !cands.some((c) => c.pts.every((q, i) => Math.hypot(q.x - o[i].x, q.y - o[i].y) < 4))) cands.push({ pts: o, area: a, score });
+          }
         }
       }
       hull.delete(); cnt.delete();
@@ -164,29 +241,24 @@ function detectQuad(source, maxSide = 520) {
     contours.delete(); hier.delete();
   };
 
-  // 1) bordi Canny sull'immagine chiusa
-  const edges = M(new cv.Mat());
-  cv.Canny(closed, edges, 30, 110);
   const dk = M(cv.getStructuringElement(cv.MORPH_RECT, new cv.Size(3, 3)));
-  cv.dilate(edges, edges, dk, new cv.Point(-1, -1), 2);
-  consider(edges);
-  // 2) soglia di Otsu (foglio chiaro su fondo scuro)
-  const otsu = M(new cv.Mat());
-  cv.threshold(closed, otsu, 0, 255, cv.THRESH_BINARY + cv.THRESH_OTSU);
-  consider(otsu);
-  // 3) canale di saturazione (foglio bianco su superfici colorate)
-  if (!best || best.area < imgArea * 0.3) {
-    const rgb = M(new cv.Mat()); cv.cvtColor(src, rgb, cv.COLOR_RGBA2RGB);
-    const hsv = M(new cv.Mat()); cv.cvtColor(rgb, hsv, cv.COLOR_RGB2HSV);
-    const ch = M(new cv.MatVector()); cv.split(hsv, ch);
-    const sat = ch.get(1); mats.push(sat);
-    cv.GaussianBlur(sat, sat, new cv.Size(7, 7), 0);
-    const st = M(new cv.Mat());
-    cv.threshold(sat, st, 0, 255, cv.THRESH_BINARY_INV + cv.THRESH_OTSU);
-    cv.morphologyEx(st, st, cv.MORPH_OPEN, kernel);
-    consider(st);
+  // 1) bordi Canny (normali e sensibili) sull'immagine chiusa
+  const edges = M(new cv.Mat()); cv.Canny(closed, edges, 30, 110); cv.dilate(edges, edges, dk, new cv.Point(-1, -1), 2); consider(edges);
+  const soft = M(new cv.Mat()); cv.GaussianBlur(closed, soft, new cv.Size(7, 7), 0);
+  const edges2 = M(new cv.Mat()); cv.Canny(soft, edges2, 6, 20); cv.dilate(edges2, edges2, dk, new cv.Point(-1, -1), 2); consider(edges2);
+  // 2) soglia di Otsu e soglie a piu' livelli (foglio chiaro su fondo piu' scuro, o viceversa)
+  const otsu = M(new cv.Mat()); cv.threshold(closed, otsu, 0, 255, cv.THRESH_BINARY + cv.THRESH_OTSU); consider(otsu);
+  const lv = M(new cv.Mat());
+  for (const t of [80, 120, 160, 195, 220, 238]) {
+    cv.threshold(closed, lv, t, 255, cv.THRESH_BINARY); cv.morphologyEx(lv, lv, cv.MORPH_OPEN, dk); consider(lv);
   }
+  // 3) canale di saturazione (foglio bianco su superfici colorate)
+  const st = M(new cv.Mat());
+  cv.threshold(sat, st, 0, 255, cv.THRESH_BINARY_INV + cv.THRESH_OTSU);
+  cv.morphologyEx(st, st, cv.MORPH_OPEN, kernel);
+  consider(st);
   mats.forEach((m) => m.delete());
+  const best = cands.sort((x, y) => y.score - x.score)[0];
   if (!best) return null;
   // leggero rientro verso il centro per eliminare il bordo dello sfondo
   const cx = best.pts.reduce((t, p) => t + p.x, 0) / 4, cy = best.pts.reduce((t, p) => t + p.y, 0) / 4;
@@ -540,11 +612,22 @@ async function startCamera(forDoc) {
 }
 
 function stopCamera() {
+  liveQ = null; liveMiss = 0;
   clearTimeout(liveTimer); liveTimer = null;
   if (state.stream) state.stream.getTracks().forEach((t) => t.stop());
   state.stream = null; state.track = null; state.torch = false;
   $('#cam-torch').classList.remove('on');
   const o = $('#overlay'); o.getContext('2d').clearRect(0, 0, o.width, o.height);
+}
+
+// Stabilizza il contorno: media con il frame precedente (meno tremolio) e lo tiene qualche frame se il rilevamento salta
+let liveQ = null, liveMiss = 0;
+function smoothQuad(q) {
+  if (!q) { if (liveQ && ++liveMiss <= 4) return liveQ; liveQ = null; return null; }
+  liveMiss = 0;
+  if (liveQ && q.every((p, i) => Math.hypot(p.x - liveQ[i].x, p.y - liveQ[i].y) < 0.12)) q = q.map((p, i) => ({ x: liveQ[i].x * 0.4 + p.x * 0.6, y: liveQ[i].y * 0.4 + p.y * 0.6 }));
+  liveQ = q;
+  return q;
 }
 
 function liveLoop() {
@@ -553,6 +636,7 @@ function liveLoop() {
   if (v.videoWidth && !shooting) {
     let q = null;
     try { q = detectQuad(v, 360); } catch (e) { /* frame non pronto */ }
+    q = smoothQuad(q);
     drawOverlay(q);
     handleAuto(q);
   }

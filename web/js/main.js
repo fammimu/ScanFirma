@@ -1,4 +1,4 @@
-import { $, bus, sheet, nav, nativeApp } from './util.js';
+import { $, bus, sheet, nav, nativeApp, toast } from './util.js';
 import { initScan } from './scan.js';
 import { initSign } from './sign.js';
 
@@ -34,7 +34,18 @@ $('#btn-import').onclick = () => {
   await initSign();
   $('#btnSettings').onclick = () => bus.settings();
   if (!nativeApp() && 'serviceWorker' in navigator && location.protocol.startsWith('http')) {
-    navigator.serviceWorker.register('sw.js').catch((e) => console.warn('SW', e));
+    const had = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((reg) => {
+      reg.update().catch(() => {});
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); });
+    }).catch((e) => console.warn('SW', e));
+    // una nuova versione ha preso il controllo: ricarica da sola se si e' nella home, altrimenti avvisa
+    let reloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!had || reloaded) return;
+      if (nav.view === 'home') { reloaded = true; location.reload(); }
+      else toast('Nuova versione installata: riapri l\'app per usarla', 6000);
+    });
   }
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 })();

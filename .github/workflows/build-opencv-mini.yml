@@ -66,7 +66,7 @@ jobs:
             else await new Promise(r => { if (cv.Mat) r(); else cv.onRuntimeInitialized = r; });
             const need = ['Canny','GaussianBlur','adaptiveThreshold','approxPolyDP','arcLength','contourArea','convexHull','cvtColor','dilate','divide',
               'findContours','getPerspectiveTransform','getRotationMatrix2D','getStructuringElement','matFromArray','medianBlur','merge','morphologyEx',
-              'resize','rotate','split','threshold','warpAffine','warpPerspective','Mat','MatVector','Point','Scalar','Size'];
+              'resize','rotate','split','threshold','warpAffine','warpPerspective','minAreaRect','RotatedRect','Mat','MatVector','Point','Scalar','Size'];
             const miss = need.filter(n => typeof cv[n] === 'undefined');
             if (miss.length) { console.error('MANCANO:', miss.join(', ')); process.exit(1); }
             // prova reale: rotazione di una piccola immagine

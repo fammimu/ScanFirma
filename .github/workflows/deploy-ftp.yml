@@ -41,6 +41,12 @@ jobs:
         if: steps.check.outputs.ready == 'true'
         run: sed -i "s/const CACHE = '[^']*'/const CACHE = 'scanfirma-${GITHUB_RUN_NUMBER}'/" web/sw.js && grep "const CACHE" web/sw.js
 
+      # Sugli hosting senza HTTPS non c'e' il service worker e il browser puo' tenere in cache file vecchi:
+      # un numero di versione negli indirizzi dei file forza il ricaricamento a ogni deploy.
+      - name: Versione negli indirizzi dei file (anti cache)
+        if: steps.check.outputs.ready == 'true'
+        run: bash tools/stamp-version.sh web "${GITHUB_RUN_NUMBER}"
+
       - name: Carica via FTP
         if: steps.check.outputs.ready == 'true'
         uses: SamKirkland/FTP-Deploy-Action@v4.3.5
