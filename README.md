@@ -9,6 +9,9 @@ Disponibile come PWA e come app Android (WebView con la PWA dentro).
 - **Scansione:** fotocamera, rilevamento automatico dei bordi (OpenCV), prospettiva, filtri, PDF/JPEG/PNG.
 - **Firma:** firma disegnata, scritta o da immagine PNG (sfondo trasparente o rimosso in automatico),
   sigla, testo, nome, data, croce/spunta, **testi salvati** (codice fiscale, data di nascita...).
+- **Pagine:** sposta avanti/indietro, duplica, elimina; **correzione dell'inclinazione** manuale o automatica (Regola → Inclinazione → Auto).
+- **Testi salvati** con categorie, ricerca e riordino.
+- **Backup:** Impostazioni → Esporta/Importa backup (firme, testi, preferenze) in un file `.json`.
 - Dalla scansione il pulsante **Firma** apre direttamente l'editor.
 
 ## Struttura
@@ -55,3 +58,7 @@ Conserva la chiave: serve per tutti gli aggiornamenti.
 
 ## Nota su OpenCV
 `web/vendor/opencv.js` e' la build con WebAssembly incorporato (circa 10 MB), con `/dev/stdin|stdout|stderr` corretti.
+
+Per una versione piu' leggera (solo `core` + `imgproc`, quanto serve a Scanfirma) lancia il workflow
+**Build OpenCV.js compatto** da Actions: l'artifact `opencv-mini` sostituisce `web/vendor/opencv.js`
+(oppure spunta "commit" per salvarlo direttamente nel repository).

@@ -1,5 +1,5 @@
 import { buildPdf } from './pdfmaker.js';
-import { $, sleep, uid, toast, busy, show, nav, bus, nativeApp, nativeSend } from './util.js';
+import { $, sleep, uid, toast, busy, show, nav, bus, nativeApp, nativeSend, sheet } from './util.js';
 
 /* ============================================================
    Utility
@@ -60,7 +60,11 @@ function initCv() {
   const check = () => {
     const c = window.cv;
     if (c && c.Mat) { done(); return true; }
-    if (c && !c.__hooked) { c.__hooked = true; c.onRuntimeInitialized = done; }
+    if (c && !c.__hooked) {
+      c.__hooked = true; c.onRuntimeInitialized = done;
+      // le build recenti di opencv.js espongono `cv` come Promise
+      if (typeof c.then === 'function') c.then((m) => { if (m && m.Mat) window.cv = m; done(); });
+    }
     return false;
   };
   if (check()) return;
@@ -192,6 +196,46 @@ function detectQuad(source, maxSide = 520) {
   }));
 }
 
+
+/**
+ * Stima l'inclinazione del testo in gradi (positivo = ruotare in senso orario per raddrizzare).
+ * Profilo di proiezione: l'angolo che rende piu' nette le righe di testo. Restituisce 0 se non e' affidabile.
+ */
+function estimateSkew(canvas, range = 12) {
+  const sc = Math.min(1, 560 / Math.max(canvas.width, canvas.height));
+  const w = Math.max(8, Math.round(canvas.width * sc)), h = Math.max(8, Math.round(canvas.height * sc));
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const x = c.getContext('2d', { willReadFrequently: true });
+  x.drawImage(canvas, 0, 0, w, h);
+  const d = x.getImageData(0, 0, w, h).data;
+  const g = new Uint8Array(w * h), hist = new Uint32Array(256);
+  for (let i = 0, j = 0; j < g.length; i += 4, j++) { const v = (d[i] * 77 + d[i + 1] * 151 + d[i + 2] * 28) >> 8; g[j] = v; hist[v]++; }
+  // soglia di Otsu
+  let tot = g.length, sum = 0; for (let t = 0; t < 256; t++) sum += t * hist[t];
+  let wB = 0, sB = 0, best = 0, thr = 128;
+  for (let t = 0; t < 256; t++) { wB += hist[t]; if (!wB) continue; const wF = tot - wB; if (!wF) break; sB += t * hist[t];
+    const mB = sB / wB, mF = (sum - sB) / wF, v = wB * wF * (mB - mF) * (mB - mF); if (v > best) { best = v; thr = t; } }
+  // ignora un bordo del 4% (ombre, resti dello sfondo)
+  const mx = Math.round(w * .04), my = Math.round(h * .04), pts = [];
+  for (let yy = my; yy < h - my; yy++) for (let xx = mx; xx < w - mx; xx++) if (g[yy * w + xx] < thr) pts.push(xx - w / 2, yy - h / 2);
+  const n = pts.length / 2;
+  if (n < 200 || n > w * h * 0.45) return 0;         // quasi vuota o quasi tutta scura: non affidabile
+  const diag = Math.ceil(Math.hypot(w, h)), bins = new Float64Array(diag + 2);
+  const score = (deg) => {
+    const a = deg * Math.PI / 180, sn = Math.sin(a), cs = Math.cos(a);
+    bins.fill(0);
+    for (let i = 0; i < pts.length; i += 2) bins[Math.round(pts[i] * sn + pts[i + 1] * cs + diag / 2)]++;
+    let t = 0; for (let k = 0; k < bins.length; k++) t += bins[k] * bins[k];
+    return t;
+  };
+  const base = score(0);
+  let bestA = 0, bestS = base;
+  for (let a = -range; a <= range + 1e-9; a += 0.5) { const v = score(a); if (v > bestS) { bestS = v; bestA = a; } }
+  for (let a = bestA - 0.5; a <= bestA + 0.5 + 1e-9; a += 0.1) { const v = score(a); if (v > bestS) { bestS = v; bestA = a; } }
+  if (Math.abs(bestA) < 0.3 || bestS < base * 1.03) return 0;
+  return Math.round(bestA * 2) / 2;
+}
+
 // Carica un Blob in un canvas (rispetta l'orientamento EXIF e limita la dimensione)
 async function blobToCanvas(blob, maxSide = MAX_SRC) {
   let bmp;
@@ -206,7 +250,7 @@ async function blobToCanvas(blob, maxSide = MAX_SRC) {
 }
 
 // Raddrizza la pagina secondo gli angoli (prospettiva) e applica la rotazione
-function warpPage(srcCanvas, corners, rotation) {
+function warpPage(srcCanvas, corners, rotation, skew = 0) {
   const cv = window.cv;
   const W = srcCanvas.width, H = srcCanvas.height;
   const p = corners.map((c) => ({ x: c.x * W, y: c.y * H }));
@@ -220,9 +264,15 @@ function warpPage(srcCanvas, corners, rotation) {
   const from = cv.matFromArray(4, 1, cv.CV_32FC2, p.flatMap((q) => [q.x, q.y]));
   const to = cv.matFromArray(4, 1, cv.CV_32FC2, [0, 0, ow, 0, ow, oh, 0, oh]);
   const Mx = cv.getPerspectiveTransform(from, to);
-  const out = new cv.Mat();
+  let out = new cv.Mat();
   cv.warpPerspective(src, out, Mx, new cv.Size(ow, oh), cv.INTER_LINEAR, cv.BORDER_REPLICATE, new cv.Scalar());
   src.delete(); from.delete(); to.delete(); Mx.delete();
+  if (skew) {                       // correzione dell'inclinazione: rotazione di `skew` gradi in senso orario
+    const R = cv.getRotationMatrix2D(new cv.Point(ow / 2, oh / 2), -skew, 1);
+    const tilted = new cv.Mat();
+    cv.warpAffine(out, tilted, R, new cv.Size(ow, oh), cv.INTER_LINEAR, cv.BORDER_REPLICATE, new cv.Scalar());
+    R.delete(); out.delete(); out = tilted;
+  }
   const r = ((rotation % 360) + 360) % 360;
   if (r) {
     const rot = new cv.Mat();
@@ -358,11 +408,11 @@ async function getSrc(page) {
   return c;
 }
 async function getWarp(page) {
-  const key = JSON.stringify([page.corners, page.rotation]);
+  const key = JSON.stringify([page.corners, page.rotation, page.skew || 0]);
   const hit = state.warpCache.get(page.id);
   if (hit && hit.key === key) return hit.canvas;
   const src = await getSrc(page);
-  const canvas = warpPage(src, page.corners, page.rotation);
+  const canvas = warpPage(src, page.corners, page.rotation, page.skew || 0);
   state.warpCache.set(page.id, { key, canvas });
   if (state.warpCache.size > 3) state.warpCache.delete(state.warpCache.keys().next().value);
   return canvas;
@@ -731,6 +781,8 @@ async function refreshPage() {
   $('#prev-page').disabled = state.pageIdx === 0;
   $('#next-page').disabled = state.pageIdx === d.pages.length - 1;
   $('#adj-bright').value = page.bright || 0;
+  $('#adj-skew').value = page.skew || 0;
+  $('#adj-skew-v').textContent = (page.skew || 0).toFixed(1).replace('.0', '') + '°';
   $('#adj-contrast').value = page.contrast || 0;
   document.querySelectorAll('.filter').forEach((f) => f.classList.toggle('on', f.dataset.id === page.filter));
   const img = $('#page-img');
@@ -995,6 +1047,27 @@ function bind() {
     clearTimeout(adjT); adjT = setTimeout(refreshPage, 220);
   };
   $('#adj-bright').oninput = onAdj; $('#adj-contrast').oninput = onAdj;
+  const setSkew = (v) => {
+    const p = state.doc.pages[state.pageIdx];
+    p.skew = Math.max(-15, Math.min(15, v)); p.dirty = true;
+    $('#adj-skew').value = p.skew; $('#adj-skew-v').textContent = p.skew.toFixed(1).replace('.0', '') + '°';
+    clearTimeout(adjT); adjT = setTimeout(refreshPage, 220);
+  };
+  $('#adj-skew').oninput = () => setSkew(+$('#adj-skew').value);
+  $('#adj-auto').onclick = async () => {
+    const p = state.doc.pages[state.pageIdx];
+    busy(true, 'Analisi inclinazione');
+    try {
+      await whenCv(); await sleep(30);
+      const cur = await getWarp(p);                  // la stima e' sul risultato attuale: si somma a quanto gia' impostato
+      const extra = estimateSkew(cur);
+      busy(false);
+      if (!extra) { toast('La pagina sembra già dritta'); return; }
+      setSkew((p.skew || 0) + extra);
+      toast(`Raddrizzata di ${Math.abs(extra)}°`);
+    } catch (e) { busy(false); console.error(e); toast('Analisi non riuscita'); }
+  };
+  $('#t-pages').onclick = pagesSheet;
   $('#t-add').onclick = () => startCamera(true);
   $('#t-sign').onclick = signCurrent;
   $('#t-del').onclick = () => {
@@ -1005,7 +1078,42 @@ function bind() {
     state.pageIdx = Math.min(state.pageIdx, d.pages.length - 1);
     refreshPage(); renderStrip(); saveDocSoon();
   };
-  // swipe tra pagine
+  function pagesSheet() {
+  const d = state.doc, i = state.pageIdx, n = d.pages.length;
+  const s = sheet(`<h2>Pagina ${i + 1} di ${n}</h2><div class="list">
+    <button data-a="back" ${i === 0 ? 'disabled' : ''}>&#9664;&nbsp; Sposta indietro (diventa la ${i})</button>
+    <button data-a="fwd" ${i === n - 1 ? 'disabled' : ''}>&#9654;&nbsp; Sposta avanti (diventa la ${i + 2})</button>
+    <button data-a="dup">&#10697;&nbsp; Duplica pagina</button>
+    <button data-a="straight">&#8635;&nbsp; Raddrizza tutte le pagine</button></div>
+    <div class="acts"><button class="btn" data-a="close">Chiudi</button></div>`);
+  s.el.onclick = async (e) => {
+    const a = e.target.closest('[data-a]')?.dataset.a; if (!a || e.target.closest('[disabled]')) return;
+    if (a === 'close') { s.close(); return; }
+    s.el.parentNode.remove();
+    if (a === 'back' || a === 'fwd') {
+      const j = a === 'back' ? i - 1 : i + 1;
+      [d.pages[i], d.pages[j]] = [d.pages[j], d.pages[i]];
+      state.pageIdx = j; renderStrip(); refreshPage(); saveDocSoon(); toast('Pagina spostata');
+    } else if (a === 'dup') {
+      const c = { ...d.pages[i], id: uid(), corners: JSON.parse(JSON.stringify(d.pages[i].corners)) };
+      d.pages.splice(i + 1, 0, c); state.pageIdx = i + 1; renderStrip(); refreshPage(); saveDocSoon(); toast('Pagina duplicata');
+    } else if (a === 'straight') {
+      busy(true, 'Raddrizzo le pagine'); await whenCv();
+      let k = 0;
+      try {
+        for (const p of d.pages) {
+          await sleep(10);
+          const extra = estimateSkew(await getWarp(p));
+          if (extra) { p.skew = Math.max(-15, Math.min(15, (p.skew || 0) + extra)); p.dirty = true; k++; }
+        }
+      } catch (err) { console.error(err); }
+      busy(false); toast(k ? `${k} pagine raddrizzate` : 'Le pagine sembrano già dritte');
+      refreshPage(); saveDocSoon();
+    }
+  };
+}
+
+// swipe tra pagine
   let sx = null;
   $('.doc-preview').addEventListener('touchstart', (e) => { sx = e.touches[0].clientX; }, { passive: true });
   $('.doc-preview').addEventListener('touchend', (e) => {

@@ -463,39 +463,106 @@ function placeMenu(page, fx, fy){
 /* ---------- testi salvati (codice fiscale, data di nascita...) ---------- */
 function pickSnippet(){ return new Promise(res=>snippetsSheet(res)); }
 function snippetsSheet(pick){
-  let finished = false;
+  let finished = false, cat = '', qtxt = '';
   const s = sheet('', ()=>{ if (!finished && pick){ finished = true; pick(null); } });
+  const cats = ()=>[...new Set((S.snippets||[]).map(x=>x.cat).filter(Boolean))];
   const draw = ()=>{
-    const L = S.snippets||[];
+    const all = S.snippets||[], C = cats();
+    if (cat && !C.includes(cat)) cat = '';
+    const list = all.filter(x=>(!cat || x.cat===cat) && (!qtxt || (x.label+' '+x.text+' '+(x.cat||'')).toLowerCase().includes(qtxt)));
+    const manage = !pick && !cat && !qtxt;      // riordino solo con la lista completa
     s.el.innerHTML = `<h2>Testi salvati</h2>
-      ${L.length ? L.map(x=>`<div class="snip" data-id="${x.id}">
-          <button class="main" data-a="${pick?'use':'edit'}"><b>${esc(x.label)}</b><span>${esc(x.text)}</span></button>
+      ${C.length ? `<div class="chips"><button data-c="" class="${cat?'':'on'}">Tutti</button>${C.map(c=>`<button data-c="${esc(c)}" class="${cat===c?'on':''}">${esc(c)}</button>`).join('')}</div>` : ''}
+      ${all.length>6 ? `<input class="fld" id="snQ" placeholder="Cerca" value="${esc(qtxt)}">` : ''}
+      ${list.length ? list.map((x,i)=>`<div class="snip" data-id="${x.id}">
+          <button class="main" data-a="${pick?'use':'edit'}"><b>${esc(x.label)}</b><span>${esc(x.text)}</span>${x.cat&&!cat?`<em>${esc(x.cat)}</em>`:''}</button>
+          ${manage?`<span class="mv"><button data-a="up" aria-label="Sposta su" ${i===0?'disabled':''}>▲</button><button data-a="dn" aria-label="Sposta giù" ${i===list.length-1?'disabled':''}>▼</button></span>`:''}
           ${pick?`<button class="mini" data-a="edit" aria-label="Modifica">${ICON.pen}</button>`:''}
           <button class="mini red" data-a="del" aria-label="Elimina">${ICON.trash}</button></div>`).join('')
-        : '<p class="small">Salva i testi che usi spesso (codice fiscale, data di nascita, indirizzo...) e inseriscili nel documento con un tocco. Restano solo su questo dispositivo.</p>'}
+        : (all.length ? '<p class="small">Nessun testo corrisponde.</p>' : '<p class="small">Salva i testi che usi spesso (codice fiscale, data di nascita, indirizzo...) e inseriscili nel documento con un tocco. Restano solo su questo dispositivo.</p>')}
       <div class="acts"><button class="btn" data-a="close">Chiudi</button><button class="btn pri" data-a="new">Nuovo testo</button></div>`;
+    const q = s.el.querySelector('#snQ');
+    if (q) q.oninput = ()=>{ qtxt = q.value.trim().toLowerCase(); const pos = q.selectionStart; draw(); const n = s.el.querySelector('#snQ'); n.focus(); n.setSelectionRange(pos,pos); };
   };
   const edit = async (cur)=>{
     const label = await ask('Nome del testo', cur?cur.label:'', {ph:'Es. Codice fiscale', chips:['Codice fiscale','Data di nascita','Luogo di nascita','Indirizzo','Telefono','Email']});
     if (label===null || !label.trim()) return;
     const text = await ask(label.trim(), cur?cur.text:'', {ph:'Testo da inserire'});
     if (text===null || !text.trim()) return;
+    const known = cats();
+    const c = await ask('Categoria (facoltativa)', cur?(cur.cat||''):cat, {ph:'Es. Anagrafici', chips:[...new Set([...known,'Anagrafici','Indirizzo','Contatti','Lavoro'])].slice(0,8)});
     S.snippets = S.snippets||[];
-    if (cur){ cur.label = label.trim(); cur.text = text.trim(); }
-    else S.snippets.push({id:uid(), label:label.trim(), text:text.trim()});
+    const category = c===null ? (cur?cur.cat||'':'') : c.trim();
+    if (cur){ cur.label = label.trim(); cur.text = text.trim(); cur.cat = category; }
+    else S.snippets.push({id:uid(), label:label.trim(), text:text.trim(), cat:category});
     await saveS(); draw();
+  };
+  const move = async (id, dir)=>{
+    const L = S.snippets, i = L.findIndex(x=>x.id===id), j = i+dir;
+    if (i<0 || j<0 || j>=L.length) return;
+    [L[i],L[j]] = [L[j],L[i]]; await saveS(); draw();
   };
   draw();
   s.el.onclick = async e=>{
+    const ch = e.target.closest('[data-c]');
+    if (ch){ cat = ch.dataset.c; draw(); return; }
     const b = e.target.closest('[data-a]'); if (!b) return;
     const a = b.dataset.a, id = b.closest('.snip')?.dataset.id;
     const cur = (S.snippets||[]).find(x=>x.id===id);
     if (a==='close'){ s.close(); return; }
     if (a==='new') return edit(null);
     if (a==='edit') return edit(cur);
+    if (a==='up') return move(id,-1);
+    if (a==='dn') return move(id,1);
     if (a==='del'){ S.snippets = S.snippets.filter(x=>x.id!==id); await saveS(); draw(); return; }
     if (a==='use' && cur){ finished = true; s.el.parentNode.remove(); pick(cur.text); }
   };
+}
+
+/* ---------- backup e ripristino (firme, testi salvati, preferenze) ---------- */
+function pickJsonFile(){
+  return new Promise(res=>{
+    const f = document.createElement('input'); f.type = 'file'; f.accept = '.json,application/json'; f.style.display = 'none';
+    f.onchange = ()=>{ res(f.files[0]||null); f.remove(); };
+    f.oncancel = ()=>{ res(null); f.remove(); };
+    document.body.appendChild(f); f.click();
+  });
+}
+async function exportBackup(){
+  const data = {app:'scanfirma', version:1, created:new Date().toISOString(),
+    settings:{name:S.name, initials:S.initials, dateFmt:S.dateFmt, stamp:!!S.stamp, color:S.color, snippets:S.snippets||[]},
+    sigs:{sign:SIGS.sign||[], initial:SIGS.initial||[]}};
+  const blob = new Blob([JSON.stringify(data)], {type:'application/json'});
+  downloadBlob(blob, 'scanfirma-backup-'+fmtDate(new Date(),'iso')+'.json');
+}
+async function importBackup(){
+  const f = await pickJsonFile(); if (!f) return false;
+  let data;
+  try{ data = JSON.parse(await f.text()); }catch(_){ toast('File non valido'); return false; }
+  if (!data || data.app!=='scanfirma' || typeof data.sigs!=='object' || typeof data.settings!=='object'){ toast('Non è un backup di Scanfirma'); return false; }
+  const str = v=>typeof v==='string' ? v : '';
+  const okSig = x=>x && typeof x.src==='string' && /^data:image\/(png|jpeg|webp);base64,/.test(x.src);
+  let nSig = 0, nTxt = 0;
+  for (const k of ['sign','initial']){
+    SIGS[k] = SIGS[k]||[];
+    for (const x of (Array.isArray(data.sigs[k])?data.sigs[k]:[])){
+      if (!okSig(x) || SIGS[k].some(y=>y.src===x.src)) continue;
+      SIGS[k].push(x); nSig++;
+    }
+    SIGS[k] = SIGS[k].slice(0,20);
+  }
+  S.snippets = S.snippets||[];
+  for (const x of (Array.isArray(data.settings.snippets)?data.settings.snippets:[])){
+    const label = str(x&&x.label).trim().slice(0,80), text = str(x&&x.text).trim().slice(0,2000);
+    if (!label || !text || S.snippets.some(y=>y.label===label && y.text===text)) continue;
+    S.snippets.push({id:uid(), label, text, cat:str(x.cat).trim().slice(0,40)}); nTxt++;
+  }
+  const st = data.settings;               // le preferenze si riprendono solo se qui sono vuote
+  if (!S.name && str(st.name)) S.name = str(st.name).slice(0,80);
+  if (!S.initials && str(st.initials)) S.initials = str(st.initials).slice(0,6);
+  await saveS(); await saveSigs();
+  toast(nSig||nTxt ? `Importati ${nSig} firme e ${nTxt} testi` : 'Niente di nuovo da importare', 3500);
+  return true;
 }
 
 /* ---------- firma da immagine (PNG trasparente o foto con sfondo bianco) ---------- */
@@ -942,6 +1009,8 @@ function settingsSheet(){
     <label class="ck"><input type="checkbox" id="sStamp" ${S.stamp?'checked':''}> Aggiungi data e ora sotto ogni firma</label>
     <div class="list"><button data-a="snips">${ICON.note}Testi salvati (${(S.snippets||[]).length})</button>
     <button data-a="sigimg">${ICON.img}Aggiungi firma da immagine (PNG)</button>
+    <button data-a="bkexp">${ICON.dl}Esporta backup (firme e testi)</button>
+    <button data-a="bkimp">${ICON.file}Importa backup</button>
     <button data-a="clrsig">${ICON.trash}Elimina firme e sigle salvate (${(SIGS.sign||[]).length+(SIGS.initial||[]).length})</button></div>
     <p class="small">L'app funziona offline: documenti e firme restano solo su questo dispositivo, nel browser. Se cancelli i dati del browser li perdi, quindi scarica i PDF che ti servono.</p>
     <div class="acts"><button class="btn pri" data-a="ok">Salva</button></div>
@@ -950,6 +1019,8 @@ function settingsSheet(){
   s.el.onclick = async e=>{
     const a = e.target.closest('[data-a]')?.dataset.a; if (!a) return;
     if (a==='snips'){ snippetsSheet(null); return; }
+    if (a==='bkexp'){ await exportBackup(); return; }
+    if (a==='bkimp'){ if (await importBackup()){ s.el.parentNode.remove(); settingsSheet(); } return; }
     if (a==='sigimg'){ await addSigFromImage(); const b = s.el.querySelector('[data-a=clrsig]'); if (b) b.lastChild.textContent = 'Elimina firme e sigle salvate ('+((SIGS.sign||[]).length+(SIGS.initial||[]).length)+')'; return; }
     if (a==='clrsig'){ if (await confirmBox('Eliminare le firme salvate?','Le firme già inserite nei documenti restano.','Elimina',true)){ SIGS={sign:[],initial:[]}; saveSigs(); toast('Firme salvate eliminate'); } return; }
     S.name = s.el.querySelector('#sName').value.trim(); S.initials = s.el.querySelector('#sIni').value.trim();

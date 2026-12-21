@@ -1,0 +1,95 @@
+name: Build OpenCV.js compatto
+
+# Compila opencv.js con i soli moduli core + imgproc (quelli usati da Scanfirma).
+# Il risultato e' nell'artifact "opencv-mini". Con "commit" attivo viene anche
+# salvato in web/vendor/opencv.js (poi basta fare pull).
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: "Salva il file in web/vendor/opencv.js e fai commit"
+        type: boolean
+        default: false
+      opencv_version:
+        description: "Versione di OpenCV"
+        default: "4.10.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: 3.1.56
+          actions-cache-folder: emsdk-cache
+
+      - name: Scarica OpenCV
+        run: git clone --depth 1 --branch "${{ inputs.opencv_version }}" https://github.com/opencv/opencv.git /tmp/opencv
+
+      - name: Elenco funzioni esportate (solo core + imgproc)
+        run: |
+          cp /tmp/opencv/platforms/js/opencv_js.config.py /tmp/mini.config.py
+          sed -i 's/^white_list = .*/white_list = makeWhiteList([core, imgproc])/' /tmp/mini.config.py
+          grep -n "^white_list" /tmp/mini.config.py
+
+      - name: Compila
+        run: |
+          python3 /tmp/opencv/platforms/js/build_js.py /tmp/build_js \
+            --build_wasm \
+            --emscripten_dir="$EMSDK/upstream/emscripten" \
+            --config=/tmp/mini.config.py \
+            --cmake_option="-DBUILD_opencv_calib3d=OFF" \
+            --cmake_option="-DBUILD_opencv_dnn=OFF" \
+            --cmake_option="-DBUILD_opencv_features2d=OFF" \
+            --cmake_option="-DBUILD_opencv_flann=OFF" \
+            --cmake_option="-DBUILD_opencv_photo=OFF" \
+            --cmake_option="-DBUILD_opencv_objdetect=OFF" \
+            --cmake_option="-DBUILD_opencv_video=OFF" \
+            --cmake_option="-DBUILD_TESTS=OFF" \
+            --cmake_option="-DBUILD_PERF_TESTS=OFF" \
+            --cmake_option="-DBUILD_EXAMPLES=OFF" \
+            --build_flags="-Oz"
+          ls -l /tmp/build_js/bin/
+
+      - name: Verifica con Node
+        run: |
+          cat > /tmp/check.cjs <<'JS'
+          (async () => {
+            let cv = require('/tmp/build_js/bin/opencv.js');
+            if (cv && typeof cv.then === 'function') cv = await cv;
+            else await new Promise(r => { if (cv.Mat) r(); else cv.onRuntimeInitialized = r; });
+            const need = ['Canny','GaussianBlur','adaptiveThreshold','approxPolyDP','arcLength','contourArea','convexHull','cvtColor','dilate','divide',
+              'findContours','getPerspectiveTransform','getRotationMatrix2D','getStructuringElement','matFromArray','medianBlur','merge','morphologyEx',
+              'resize','rotate','split','threshold','warpAffine','warpPerspective','Mat','MatVector','Point','Scalar','Size'];
+            const miss = need.filter(n => typeof cv[n] === 'undefined');
+            if (miss.length) { console.error('MANCANO:', miss.join(', ')); process.exit(1); }
+            // prova reale: rotazione di una piccola immagine
+            const m = cv.matFromArray(4, 4, cv.CV_8UC1, Array.from({length:16}, (_, i) => i*10));
+            const R = cv.getRotationMatrix2D(new cv.Point(2, 2), -3, 1), o = new cv.Mat();
+            cv.warpAffine(m, o, R, new cv.Size(4, 4), cv.INTER_LINEAR, cv.BORDER_REPLICATE, new cv.Scalar());
+            console.log('OK, funzioni presenti e warpAffine funzionante', o.rows + 'x' + o.cols);
+            process.exit(0);
+          })().catch(e => { console.error(e); process.exit(1); });
+          JS
+          node /tmp/check.cjs
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: opencv-mini
+          path: /tmp/build_js/bin/opencv.js
+
+      - name: Commit in web/vendor
+        if: inputs.commit
+        run: |
+          cp /tmp/build_js/bin/opencv.js web/vendor/opencv.js
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add web/vendor/opencv.js
+          git commit -m "OpenCV.js compatto (core + imgproc) $(du -h web/vendor/opencv.js | cut -f1)" || echo "nessuna modifica"
+          git push
