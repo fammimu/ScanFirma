@@ -28,9 +28,9 @@ Carica solo i file cambiati e aggiorna da solo la versione della cache offline. 
 
 | Secret | Valore |
 |---|---|
-| `FTP_SERVER` | indirizzo del server, es. `ftp.tuosito.it` |
-| `FTP_USERNAME` | utente FTP |
-| `FTP_PASSWORD` | password FTP |
+| `FTP_HOST` | indirizzo del server, es. `ftp.tuosito.it` |
+| `FTP_USER` | utente FTP |
+| `FTP_PASS` | password FTP |
 | `FTP_REMOTE_DIR` | cartella di destinazione terminata da `/`, es. `/public_html/scanfirma/` (se omesso: radice dell'account FTP) |
 
 Senza i secret il workflow salta il deploy senza errori. Il protocollo FTP semplice non cifra la password: se l'hosting supporta FTPS, cambia `protocol: ftp` in `protocol: ftps`.
