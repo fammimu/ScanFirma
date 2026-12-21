@@ -113,7 +113,7 @@ const fullCorners = () => [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }, { x: 
  * Rileva il contorno del documento. Restituisce 4 angoli normalizzati (0..1) oppure null.
  * Combina più strategie (bordi Canny, soglia Otsu, canale di saturazione) e sceglie il quadrilatero convesso più grande.
  */
-export function detectQuad(source, maxSide = 520) {
+export function detectQuad(source, maxSide = 520, quick = false) {
   const cv = window.cv;
   const W = source.width || source.videoWidth, H = source.height || source.videoHeight;
   const scale = Math.min(1, maxSide / Math.max(W, H));
@@ -126,7 +126,19 @@ export function detectQuad(source, maxSide = 520) {
   const mats = [];
   const M = (m) => { mats.push(m); return m; };
   const src = M(cv.imread(small));
-  const gray = M(new cv.Mat()); cv.cvtColor(src, gray, cv.COLOR_RGBA2GRAY);
+  const gray0 = M(new cv.Mat()); cv.cvtColor(src, gray0, cv.COLOR_RGBA2GRAY);
+  // normalizza l'esposizione: stira i toni tra il 2% e il 98% (foto scure o sovraesposte)
+  const gray = M(new cv.Mat());
+  {
+    const hist = new Uint32Array(256), d0 = gray0.data; for (let i = 0; i < d0.length; i++) hist[d0[i]]++;
+    let acc = 0, lo = 0, hi = 255; const n0 = d0.length;
+    for (let t = 0; t < 256; t++) { acc += hist[t]; if (acc >= n0 * 0.02) { lo = t; break; } }
+    acc = 0; for (let t = 255; t >= 0; t--) { acc += hist[t]; if (acc >= n0 * 0.02) { hi = t; break; } }
+    let sum0 = 0; for (let t = 0; t < 256; t++) sum0 += t * hist[t];
+    detectQuad.lastMean = sum0 / n0;
+    if (hi - lo < 40) { lo = Math.max(0, lo - 20); hi = Math.min(255, hi + 20); }
+    gray0.convertTo(gray, -1, 255 / Math.max(1, hi - lo), -lo * 255 / Math.max(1, hi - lo));
+  }
   const blur = M(new cv.Mat()); cv.GaussianBlur(gray, blur, new cv.Size(5, 5), 0);
   // chiusura morfologica per cancellare il testo dentro il foglio
   const kernel = M(cv.getStructuringElement(cv.MORPH_RECT, new cv.Size(9, 9)));
@@ -242,16 +254,34 @@ export function detectQuad(source, maxSide = 520) {
   };
 
   const dk = M(cv.getStructuringElement(cv.MORPH_RECT, new cv.Size(3, 3)));
-  // 1) bordi Canny (normali e sensibili) sull'immagine chiusa
-  const edges = M(new cv.Mat()); cv.Canny(closed, edges, 30, 110); cv.dilate(edges, edges, dk, new cv.Point(-1, -1), 2); consider(edges);
-  const soft = M(new cv.Mat()); cv.GaussianBlur(closed, soft, new cv.Size(7, 7), 0);
-  const edges2 = M(new cv.Mat()); cv.Canny(soft, edges2, 6, 20); cv.dilate(edges2, edges2, dk, new cv.Point(-1, -1), 2); consider(edges2);
-  // 2) soglia di Otsu e soglie a piu' livelli (foglio chiaro su fondo piu' scuro, o viceversa)
-  const otsu = M(new cv.Mat()); cv.threshold(closed, otsu, 0, 255, cv.THRESH_BINARY + cv.THRESH_OTSU); consider(otsu);
   const lv = M(new cv.Mat());
-  for (const t of [80, 120, 160, 195, 220, 238]) {
-    cv.threshold(closed, lv, t, 255, cv.THRESH_BINARY); cv.morphologyEx(lv, lv, cv.MORPH_OPEN, dk); consider(lv);
-  }
+  // Cerca i contorni su una versione dell'immagine: bordi Canny (normali e sensibili), Otsu e soglie a piu' livelli
+  const runView = (gv) => {
+    const b0 = M(new cv.Mat()); cv.GaussianBlur(gv, b0, new cv.Size(5, 5), 0);
+    const cl = M(new cv.Mat()); cv.morphologyEx(b0, cl, cv.MORPH_CLOSE, kernel);
+    const e1 = M(new cv.Mat()); cv.Canny(cl, e1, 30, 110); cv.dilate(e1, e1, dk, new cv.Point(-1, -1), 2); consider(e1);
+    const sf = M(new cv.Mat()); cv.GaussianBlur(cl, sf, new cv.Size(7, 7), 0);
+    const e2 = M(new cv.Mat()); cv.Canny(sf, e2, 6, 20); cv.dilate(e2, e2, dk, new cv.Point(-1, -1), 2); consider(e2);
+    const ot = M(new cv.Mat()); cv.threshold(cl, ot, 0, 255, cv.THRESH_BINARY + cv.THRESH_OTSU); consider(ot);
+    const hist = new Uint32Array(256), dd = cl.data; for (let i = 0; i < dd.length; i += 3) hist[dd[i]]++;
+    const tot = Math.ceil(dd.length / 3), levels = [];
+    let acc = 0, next = 0; const qs = [0.2, 0.35, 0.5, 0.65, 0.8, 0.92];
+    for (let t = 0; t < 256 && next < qs.length; t++) { acc += hist[t]; while (next < qs.length && acc >= tot * qs[next]) { if (!levels.includes(t)) levels.push(t); next++; } }
+    for (const t of levels) { cv.threshold(cl, lv, t, 255, cv.THRESH_BINARY); cv.morphologyEx(lv, lv, cv.MORPH_OPEN, dk); consider(lv); }
+  };
+  runView(gray);
+  const goodEnough = () => cands.some((c) => c.score > 0.7);
+  // luce difficile: contrasto locale (CLAHE) e rimozione del gradiente di illuminazione
+  if (!(quick && goodEnough())) try {
+    const eq = M(new cv.Mat()); const clahe = new cv.CLAHE(3.0, new cv.Size(8, 8)); clahe.apply(gray, eq); clahe.delete();
+    runView(eq);
+    const small2 = M(new cv.Mat()), bg = M(new cv.Mat()), flat = M(new cv.Mat());
+    cv.resize(gray, small2, new cv.Size(Math.max(8, w >> 3), Math.max(8, h >> 3)), 0, 0, cv.INTER_AREA);
+    cv.GaussianBlur(small2, small2, new cv.Size(0, 0), 3);
+    cv.resize(small2, bg, new cv.Size(w, h), 0, 0, cv.INTER_LINEAR);
+    cv.divide(gray, bg, flat, 140, cv.CV_8U);
+    runView(flat);
+  } catch (e) { /* build di OpenCV senza CLAHE: si prosegue con la sola vista base */ }
   // 3) canale di saturazione (foglio bianco su superfici colorate)
   const st = M(new cv.Mat());
   cv.threshold(sat, st, 0, 255, cv.THRESH_BINARY_INV + cv.THRESH_OTSU);
@@ -605,9 +635,10 @@ async function startCamera(forDoc) {
   state.track = state.stream.getVideoTracks()[0];
   const caps = state.track.getCapabilities ? state.track.getCapabilities() : {};
   $('#cam-torch').hidden = !caps.torch;
-  if (caps.focusMode && caps.focusMode.includes('continuous')) {
-    state.track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
-  }
+  // messa a fuoco, esposizione e bilanciamento del bianco continui, dove la fotocamera li espone
+  const adv = {};
+  for (const k of ['focusMode', 'exposureMode', 'whiteBalanceMode']) if (caps[k] && caps[k].includes('continuous')) adv[k] = 'continuous';
+  if (Object.keys(adv).length) state.track.applyConstraints({ advanced: [adv] }).catch(() => {});
   whenCv().then(() => { if (nav.view === 'camera') liveLoop(); });
 }
 
@@ -635,7 +666,7 @@ function liveLoop() {
   if (!state.stream || nav.view !== 'camera') return;
   if (v.videoWidth && !shooting) {
     let q = null;
-    try { q = detectQuad(v, 360); } catch (e) { /* frame non pronto */ }
+    try { q = detectQuad(v, 360, true); } catch (e) { /* frame non pronto */ }
     q = smoothQuad(q);
     drawOverlay(q);
     handleAuto(q);
@@ -652,7 +683,12 @@ function drawOverlay(q) {
   const ctx = o.getContext('2d');
   ctx.clearRect(0, 0, o.width, o.height);
   const hint = $('#cam-hint');
-  if (!q) { hint.textContent = 'Inquadra il documento'; return; }
+  if (!q) {
+    const m = detectQuad.lastMean;
+    hint.textContent = m < 55 ? (state.track && !$('#cam-torch').hidden ? 'Poca luce: prova la torcia' : 'Poca luce: avvicinati a una lampada')
+      : m > 215 ? 'Troppa luce o riflessi: inclina un po\' il foglio' : 'Inquadra il documento';
+    return;
+  }
   hint.textContent = state.auto ? 'Tieni fermo...' : 'Documento rilevato';
   const vw = v.videoWidth, vh = v.videoHeight;
   const s = Math.max(o.width / vw, o.height / vh);

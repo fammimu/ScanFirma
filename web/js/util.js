@@ -92,7 +92,7 @@ export function confirmBox(title, msg, okLabel = 'Conferma', danger = false) {
 export const nativeApp = () => window.AndroidBridge || null;
 
 /** Versione della PWA (nell'app Android si mostra invece quella dell'APK) */
-export const WEB_VERSION = '1.0.3';
+export const WEB_VERSION = '1.0.4';
 export function versionLabel() {
   try { if (nativeApp()) return 'Versione ' + window.AndroidBridge.appVersion(); } catch (_) { /* ignora */ }
   return 'Versione web ' + WEB_VERSION;

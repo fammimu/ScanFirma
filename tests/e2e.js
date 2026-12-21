@@ -65,6 +65,27 @@ const makePdf = (p) => p.evaluate(async () => {
   });
 
   const jpeg = Buffer.from(await makeSkewedJpeg(p), 'base64');
+  await step('rilevamento bordi: foglio su sfondi e luci diverse', async () => {
+    const res = await p.evaluate(async () => {
+      const m = await import('./js/scan.js');
+      const W = 480, H = 640, quad = [[.18, .1], [.82, .14], [.9, .88], [.1, .92]].map(([x, y]) => [x * W, y * H]);
+      const cases = [['#2a2a2e', 1, 'scuro'], ['#2a2a2e', 0.3, 'poca luce'], ['#b07a3a', 1, 'legno'], ['#8a8a8a', 0.6, 'grigio'], ['#e1e4e6', 1, 'tavolo chiaro']];
+      const out = [];
+      for (const [bg, gain, name] of cases) {
+        const c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d');
+        x.fillStyle = bg; x.fillRect(0, 0, W, H);
+        x.fillStyle = '#f4f4f0'; x.beginPath(); quad.forEach(([a, b], i) => (i ? x.lineTo(a, b) : x.moveTo(a, b))); x.closePath(); x.fill();
+        x.fillStyle = '#222'; for (let i = 0; i < 24; i++) x.fillRect(110, 110 + i * 20, 220 + (i % 5) * 20, 3);
+        if (gain < 1) { x.globalCompositeOperation = 'source-over'; x.fillStyle = `rgba(0,0,0,${1 - gain})`; x.fillRect(0, 0, W, H); }
+        const q = m.detectQuad(c, 360);
+        if (!q) { out.push([name, 0]); continue; }
+        const d = q.map((pt, i) => Math.hypot(pt.x * W - quad[i][0], pt.y * H - quad[i][1])); out.push([name, Math.max(...d)]);
+      }
+      return out;
+    });
+    for (const [name, err] of res) ok(err > 0 && err < 30, `${name}: errore angoli ${Math.round(err)} px`);
+  });
+
   await step('scansione: importa foto, ritaglio, documento', async () => {
     await p.click('#btn-import'); await p.waitForSelector('#modals .ov');
     const [fc] = await Promise.all([p.waitForEvent('filechooser'), p.click('#modals [data-a=scan]')]);
