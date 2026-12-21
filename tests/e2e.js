@@ -130,6 +130,7 @@ const makePdf = (p) => p.evaluate(async () => {
   });
 
   await step('long press duplica il documento, tocco breve lo apre, spostamento annulla', async () => {
+    await wait(p, 500); await p.waitForSelector('.doc .t', { state: 'visible' });   // la lista si ridisegna dopo il cambio di ordinamento
     const cdp = await ctx.newCDPSession(p); const r = await p.locator('.doc .t').first().boundingBox(); const x = r.x + 30, y = r.y + 5;
     const n0 = await p.locator('.doc').count();
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y, id: 1 }] }); await wait(p, 800);
