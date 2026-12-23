@@ -1,4 +1,4 @@
-import { $, uid, clamp, esc, fmtDate, fmtTime, fmtWhen, toast, busy, isBusy, show, nav, sheet, ask, confirmBox, downloadBlob, nativeApp, nativeSend, versionLabel, checkUpdate, openExternal, bus } from './util.js';
+import { $, uid, clamp, esc, fmtDate, fmtTime, fmtWhen, toast, busy, isBusy, show, nav, sheet, ask, confirmBox, downloadBlob, nativeApp, nativeSend, versionLabel, checkUpdate, openExternal, camEnabled, camPref, setCamPref, bus } from './util.js';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdf.worker.min.js', import.meta.url).href;
 
@@ -49,6 +49,7 @@ const ICON = {
   dl:'<svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>',
   note:'<svg viewBox="0 0 24 24"><path d="M5 4h14v16H5z"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>',
   img:'<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M4 18l5-5 3 3 3-3 5 5"/></svg>',
+  cam:'<svg viewBox="0 0 24 24"><path d="M4 8h3l1.5-2h7L17 8h3v11H4z"/><circle cx="12" cy="13" r="3.2"/></svg>',
   share:'<svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.2 10.8l7.6-3.6M8.2 13.2l7.6 3.6"/></svg>',
   more:'<svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg>'
 };
@@ -1042,6 +1043,7 @@ function settingsSheet(){
     <label class="ck"><input type="checkbox" id="sStamp" ${S.stamp?'checked':''}> Aggiungi data e ora sotto ogni firma</label>
     <div class="list"><button data-a="snips">${ICON.note}Testi salvati (${(S.snippets||[]).length})</button>
     <button data-a="sigimg">${ICON.img}Aggiungi firma da immagine (PNG)</button>
+    <button data-a="cam">${ICON.cam}Fotocamera: ${camEnabled()?'attiva':'disattivata'} (tocca per ${camEnabled()?'disattivarla':'attivarla'})</button>
     ${nativeApp()?`<button data-a="upd">${ICON.dl}Controlla aggiornamenti</button>`:''}
     <button data-a="bkexp">${ICON.dl}Esporta backup (firme e testi)</button>
     <button data-a="bkimp">${ICON.file}Importa backup</button>
@@ -1053,6 +1055,7 @@ function settingsSheet(){
   s.el.onclick = async e=>{
     const a = e.target.closest('[data-a]')?.dataset.a; if (!a) return;
     if (a==='snips'){ snippetsSheet(null); return; }
+    if (a==='cam'){ setCamPref(camEnabled()?'off':'on'); s.el.parentNode.remove(); settingsSheet(); return; }
     if (a==='upd'){ await updateFlow(true); return; }
     if (a==='bkexp'){ await exportBackup(); return; }
     if (a==='bkimp'){ if (await importBackup()){ s.el.parentNode.remove(); settingsSheet(); } return; }

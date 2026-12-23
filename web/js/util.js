@@ -91,8 +91,20 @@ export function confirmBox(title, msg, okLabel = 'Conferma', danger = false) {
 /* ---------- ponte con l'app Android (WebView); assente nel browser ---------- */
 export const nativeApp = () => window.AndroidBridge || null;
 
+/* ---------- fotocamera: attiva su telefono e tablet, spenta di default sul computer ---------- */
+const CAM_KEY = 'sf-cam';
+export const camPref = () => { try { return localStorage.getItem(CAM_KEY) || 'auto'; } catch (_) { return 'auto'; } };
+export const isDesktop = () => !nativeApp() && !navigator.maxTouchPoints && !/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+export const camEnabled = () => { const p = camPref(); return p === 'on' ? true : p === 'off' ? false : !isDesktop(); };
+export function setCamPref(v) { try { if (v === 'auto') localStorage.removeItem(CAM_KEY); else localStorage.setItem(CAM_KEY, v); } catch (_) { /* ignora */ } applyCamMode(); }
+export function applyCamMode() {
+  document.body.classList.toggle('nocam', !camEnabled());
+  const p = document.querySelector('#empty p');
+  if (p) p.textContent = camEnabled() ? 'Inquadra un foglio con la fotocamera o importa una foto dalla galleria. Tutto resta sul dispositivo.' : 'Importa le immagini dei documenti (anche trascinandole qui) per correggerle, firmarle ed esportarle in PDF. Tutto resta sul dispositivo.';
+}
+
 /** Versione della PWA (nell'app Android si mostra invece quella dell'APK) */
-export const WEB_VERSION = '1.0.4';
+export const WEB_VERSION = '1.0.5';
 export function versionLabel() {
   try { if (nativeApp()) return 'Versione ' + window.AndroidBridge.appVersion(); } catch (_) { /* ignora */ }
   return 'Versione web ' + WEB_VERSION;

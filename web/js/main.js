@@ -1,4 +1,4 @@
-import { $, bus, sheet, nav, nativeApp, toast } from './util.js';
+import { $, bus, sheet, nav, nativeApp, toast, applyCamMode } from './util.js';
 import { initScan } from './scan.js';
 import { initSign } from './sign.js';
 
@@ -12,6 +12,7 @@ function setTab(tab) {
 bus.setTab = setTab;
 bus.refreshHome = () => { bus.renderScanHome && bus.renderScanHome(); bus.renderSignHome && bus.renderSignHome(); };
 document.querySelectorAll('.home-tab').forEach((b) => (b.onclick = () => setTab(b.dataset.tab)));
+applyCamMode();
 try { const t = localStorage.getItem('scanfirma.tab'); if (t === 'scan' || t === 'sign') setTab(t); } catch (_) { /* ignora */ }
 
 /* ---------- pulsante Importa ---------- */

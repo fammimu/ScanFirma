@@ -1,5 +1,5 @@
 import { buildPdf } from './pdfmaker.js';
-import { $, sleep, uid, toast, busy, show, nav, bus, nativeApp, nativeSend, sheet } from './util.js';
+import { $, sleep, uid, toast, busy, show, nav, bus, nativeApp, nativeSend, sheet, camEnabled } from './util.js';
 
 /* ============================================================
    Utility
@@ -1104,7 +1104,7 @@ async function importFiles(fileList, intoCurrent) {
    Collegamento eventi
    ============================================================ */
 function bind() {
-  $('#btn-scan').onclick = () => startCamera(false);
+  $('#btn-scan').onclick = () => { if (camEnabled()) startCamera(false); else bus.pickScanImages(); };
   $('#file-input').onchange = (e) => {
     const into = state.importInto;
     if (nav.view === 'camera') { stopCamera(); }
@@ -1188,7 +1188,7 @@ function bind() {
     } catch (e) { busy(false); console.error(e); toast('Analisi non riuscita'); }
   };
   $('#t-pages').onclick = pagesSheet;
-  $('#t-add').onclick = () => startCamera(true);
+  $('#t-add').onclick = () => { if (camEnabled()) startCamera(true); else { state.importInto = true; $('#file-input').click(); } };
   $('#t-sign').onclick = signCurrent;
   $('#t-del').onclick = () => {
     const d = state.doc;

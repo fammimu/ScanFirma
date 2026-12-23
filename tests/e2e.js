@@ -198,6 +198,34 @@ const makePdf = (p) => p.evaluate(async () => {
     ok((await p.textContent('[data-a=snips]')).includes('(3)'), 'testi non ripristinati');
   });
 
+  // ---- computer (senza touch): niente fotocamera, si importano file esistenti
+  const dctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, acceptDownloads: true });
+  const d = await dctx.newPage();
+  d.on('pageerror', (e) => errs.push('desktop pageerror: ' + e.message));
+  await step('computer: nessuna fotocamera, importa ed esporta', async () => {
+    await d.goto(base); await d.waitForFunction(() => document.querySelector('#cv-status').textContent.includes('Pronto'), null, { timeout: 120000 });
+    ok(await d.evaluate(() => document.body.classList.contains('nocam')), 'modalita senza fotocamera non attiva');
+    ok(!(await d.isVisible('#btn-scan')), 'il pulsante Scansiona e\' visibile');
+    await d.click('#btn-import'); await d.waitForSelector('#modals .ov');
+    const [fc] = await Promise.all([d.waitForEvent('filechooser'), d.click('#modals [data-a=scan]')]);
+    await fc.setFiles({ name: 'skew.jpg', mimeType: 'image/jpeg', buffer: jpeg });
+    await d.waitForSelector('#view-crop.active', { timeout: 30000 }); await d.click('#crop-ok'); await d.waitForSelector('#view-doc.active');
+    await d.waitForFunction(() => document.querySelector('#page-busy').hidden, null, { timeout: 60000 });
+    const [fc2] = await Promise.all([d.waitForEvent('filechooser'), d.click('#t-add')]);   // "Aggiungi" apre la scelta file, non la fotocamera
+    await fc2.setFiles({ name: 'skew2.jpg', mimeType: 'image/jpeg', buffer: jpeg });
+    await d.waitForSelector('#view-crop.active', { timeout: 30000 }); await d.click('#crop-ok'); await d.waitForSelector('#view-doc.active');
+    ok((await d.textContent('#page-num')).trim() === '2 / 2', 'seconda pagina non aggiunta');
+    ok(await d.locator('#view-camera.active').count() === 0, 'la fotocamera si e\' aperta');
+  });
+  await step('computer: la fotocamera si puo\' riattivare dalle impostazioni', async () => {
+    await d.click('#doc-back').catch(() => {}); await d.waitForSelector('#view-home.active');
+    await d.click('#btnSettings'); await d.waitForSelector('[data-a=cam]');
+    ok((await d.textContent('[data-a=cam]')).includes('disattivata'), 'stato iniziale');
+    await d.click('[data-a=cam]'); await d.waitForSelector('[data-a=cam]');
+    ok((await d.textContent('[data-a=cam]')).includes('Fotocamera: attiva'), 'stato dopo il tocco');
+    ok(await d.isVisible('#btn-scan').catch(() => false) || !(await d.evaluate(() => document.body.classList.contains('nocam'))), 'fotocamera non riattivata');
+  });
+
   await browser.close(); server.close();
   const failed = results.filter((r) => !r[1]).length;
   if (errs.length) console.log('\nErrori in console:\n  ' + [...new Set(errs)].join('\n  '));

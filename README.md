@@ -5,7 +5,7 @@
 Scanner di documenti e firma PDF, **offline** e senza server: tutto resta sul dispositivo.
 Si usa come PWA nel browser e come app Android (una WebView che contiene la stessa PWA).
 
-**Versione attuale: 1.0.4** · la versione appare in *Impostazioni* (nell'app Android anche il numero di build).
+**Versione attuale: 1.0.5** · la versione appare in *Impostazioni* (nell'app Android anche il numero di build).
 
 ## Funzioni
 - **Scansione:** fotocamera o foto dalla galleria, rilevamento automatico dei bordi (OpenCV, anche con luce scarsa o irregolare, con suggerimento torcia), correzione della prospettiva, filtri, esportazione in PDF, JPEG o PNG.
@@ -18,6 +18,11 @@ Si usa come PWA nel browser e come app Android (una WebView che contiene la stes
 - **Aggiornamenti (app Android):** controllo delle nuove release su GitHub, automatico una volta al giorno o a richiesta da *Impostazioni*. Funziona se le release sono leggibili pubblicamente.
 
 I dati (documenti, firme, testi) restano nel browser o nell'app: cancellare i dati del browser li elimina, quindi usa il backup.
+
+## Su Windows (e sul computer in generale)
+La PWA si installa da Edge o Chrome (icona di installazione nella barra degli indirizzi, oppure *Menu > App > Installa questo sito come app*), serve l'HTTPS.
+Sul computer la **fotocamera e' disattivata di default**: si importano immagini e PDF esistenti (pulsante *Importa* o trascinandoli nella finestra) e si firma come sul telefono.
+Si puo' cambiare da *Impostazioni > Fotocamera* (anche al contrario, per disattivarla su un telefono).
 
 ## Struttura
 | Cartella | Contenuto |
@@ -59,7 +64,7 @@ Alcuni hosting (AlterVista) bloccano l'FTP per Paese: autorizza gli Stati Uniti 
 Apri la cartella in Android Studio e usa *Build > Build APK(s)*, oppure da terminale `./gradlew assembleDebug`.
 Richiede Android 10 (API 29) o superiore.
 
-**Versione:** `versionName` viene dal tag (`v1.0.4` > `1.0.4`), `versionCode` dal numero di esecuzione del workflow. Senza tag vale `1.0.4`.
+**Versione:** `versionName` viene dal tag (`v1.0.5` > `1.0.5`), `versionCode` dal numero di esecuzione del workflow. Senza tag vale `1.0.5`.
 
 ### Release firmata
 1. Crea la chiave sul tuo computer: `bash tools/crea-chiave-release.sh` (serve `keytool`, incluso in Android Studio). Lo script ti guida e prepara i valori per i secret.
@@ -72,7 +77,7 @@ Richiede Android 10 (API 29) o superiore.
    | `ANDROID_KEY_ALIAS` | alias (es. `scanfirma`) |
    | `ANDROID_KEY_PASSWORD` | password della chiave |
 
-3. Pubblica un tag: `git tag v1.0.4 && git push origin v1.0.4`. L'APK firmato viene allegato alla release.
+3. Pubblica un tag: `git tag v1.0.5 && git push origin v1.0.5`. L'APK firmato viene allegato alla release.
 
 Conserva il file `.jks` e le password: servono per **tutti** gli aggiornamenti, e se li perdi non potrai piu' aggiornare l'app installata.
 Un APK di release non si installa sopra uno di debug (chiavi diverse): al primo passaggio serve disinstallare, quindi esporta prima il backup.

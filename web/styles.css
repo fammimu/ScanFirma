@@ -316,3 +316,6 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .fm .list button[disabled]{opacity:.35}
 .doc-tools .tool{min-width:0;flex:1;font-size:11px}
 .fm .search select{border:1px solid var(--line);border-radius:12px;padding:0 8px;background:#fff;font:inherit;font-size:13px;color:var(--ink)}
+/* modalita' senza fotocamera (computer): si importano immagini gia' esistenti */
+.nocam #btn-scan{display:none}
+.nocam #btn-import{background:var(--accent);color:#fff}
