@@ -22,6 +22,15 @@ I dati (documenti, firme, testi) restano nel browser o nell'app: cancellare i da
 ## Su Windows (e sul computer in generale)
 La PWA si installa da Edge o Chrome (icona di installazione nella barra degli indirizzi, oppure *Menu > App > Installa questo sito come app*), serve l'HTTPS.
 Sul computer la **fotocamera e' disattivata di default**: si importano immagini e PDF esistenti (pulsante *Importa* o trascinandoli nella finestra) e si firma come sul telefono.
+
+### EXE portatile per Windows
+In alternativa alla PWA c'e' un unico `.exe` portatile (Electron, circa 90 MB), senza installazione e utilizzabile offline.
+Si scarica da *Actions > Windows EXE portatile* (artifact `scanfirma-windows-portatile`) o dalla release di un tag `v*.*.*`.
+**Firme, testi salvati e documenti restano nella cartella `Scanfirma-dati` accanto all'`.exe`**: copia insieme file e cartella (ad esempio su una chiavetta) per portarli con te.
+Se la cartella non e' scrivibile (ad esempio una chiavetta protetta) i dati vanno in `%APPDATA%\Scanfirma` e l'app lo segnala.
+L'`.exe` non e' firmato digitalmente: al primo avvio Windows SmartScreen mostra "Windows ha protetto il PC": *Ulteriori informazioni > Esegui comunque*.
+L'aggiornamento e' manuale: sostituisci l'`.exe` con quello nuovo e tieni la cartella dei dati.
+
 Si puo' cambiare da *Impostazioni > Fotocamera* (anche al contrario, per disattivarla su un telefono).
 
 ## Struttura
@@ -29,6 +38,7 @@ Si puo' cambiare da *Impostazioni > Fotocamera* (anche al contrario, per disatti
 |---|---|
 | `web/` | La PWA (HTML, JS, CSS, OpenCV, pdf.js, pdf-lib). Unica copia dei sorgenti web. |
 | `app/` | App Android (Kotlin): carica `web/` da `https://appassets.androidplatform.net/assets/`. |
+| `electron/` | App desktop per Windows (Electron): finestra, dati accanto all'exe, build portatile. |
 | `tests/` | Test end-to-end (Playwright + Chromium). |
 | `tools/` | Script di utilita', ad esempio per creare la chiave di release. |
 | `.github/workflows/` | Build APK, release firmata, deploy FTP, test, build di OpenCV compatto. |
@@ -40,6 +50,7 @@ Si puo' cambiare da *Impostazioni > Fotocamera* (anche al contrario, per disatti
 | `android-debug.yml` | push | compila l'APK di debug (artifact `app-debug`), firmato con una chiave fissa del repository |
 | `android-release.yml` | tag `v*.*.*` o avvio manuale | compila l'APK firmato con la tua chiave e lo allega alla release |
 | `deploy-ftp.yml` | push su `main` che modifica `web/` | carica la PWA sul tuo hosting via FTP |
+| `windows-exe.yml` | tag `v*.*.*` o avvio manuale | compila l'`.exe` portatile per Windows (e lo allega alla release) |
 | `build-opencv-mini.yml` | solo avvio manuale | compila un `opencv.js` leggero (core + imgproc) |
 
 ## PWA

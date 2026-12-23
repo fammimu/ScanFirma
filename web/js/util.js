@@ -94,7 +94,8 @@ export const nativeApp = () => window.AndroidBridge || null;
 /* ---------- fotocamera: attiva su telefono e tablet, spenta di default sul computer ---------- */
 const CAM_KEY = 'sf-cam';
 export const camPref = () => { try { return localStorage.getItem(CAM_KEY) || 'auto'; } catch (_) { return 'auto'; } };
-export const isDesktop = () => !nativeApp() && !navigator.maxTouchPoints && !/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+export const desktopApp = () => window.ScanfirmaDesktop || null;      // app Electron per Windows
+export const isDesktop = () => !nativeApp() && (!!desktopApp() || (!navigator.maxTouchPoints && !/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)));
 export const camEnabled = () => { const p = camPref(); return p === 'on' ? true : p === 'off' ? false : !isDesktop(); };
 export function setCamPref(v) { try { if (v === 'auto') localStorage.removeItem(CAM_KEY); else localStorage.setItem(CAM_KEY, v); } catch (_) { /* ignora */ } applyCamMode(); }
 export function applyCamMode() {
@@ -107,6 +108,7 @@ export function applyCamMode() {
 export const WEB_VERSION = '1.0.5';
 export function versionLabel() {
   try { if (nativeApp()) return 'Versione ' + window.AndroidBridge.appVersion(); } catch (_) { /* ignora */ }
+  if (desktopApp()) return 'Versione desktop ' + (window.ScanfirmaDesktop.version || WEB_VERSION) + (window.ScanfirmaDesktop.portable ? ' portatile' : '');
   return 'Versione web ' + WEB_VERSION;
 }
 
