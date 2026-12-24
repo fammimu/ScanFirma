@@ -54,7 +54,7 @@ jobs:
             --cmake_option="-DBUILD_TESTS=OFF" \
             --cmake_option="-DBUILD_PERF_TESTS=OFF" \
             --cmake_option="-DBUILD_EXAMPLES=OFF" \
-            --build_flags="-Oz"
+            --build_flags="-Oz "
           ls -l /tmp/build_js/bin/
 
       - name: Verifica con Node
