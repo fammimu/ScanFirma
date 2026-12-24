@@ -108,7 +108,7 @@ export function applyCamMode() {
 }
 
 /** Versione della PWA (nell'app Android si mostra invece quella dell'APK) */
-export const WEB_VERSION = '1.0.8';
+export const WEB_VERSION = '1.0.9';
 export function versionLabel() {
   try { if (nativeApp()) return 'Versione ' + window.AndroidBridge.appVersion(); } catch (_) { /* ignora */ }
   if (desktopApp()) return 'Versione desktop ' + (window.ScanfirmaDesktop.version || WEB_VERSION) + (window.ScanfirmaDesktop.portable ? ' portatile' : '');
@@ -173,3 +173,16 @@ export const qualPref = () => { try { return localStorage.getItem(QUAL_KEY) === 
 export function setQualPref(v) { try { localStorage.setItem(QUAL_KEY, v === 'high' ? 'high' : 'std'); } catch (_) { /* ignora */ } }
 /** lato massimo della foto originale conservata e della pagina raddrizzata */
 export const qualLimits = () => qualPref() === 'high' ? { src: 4000, out: 3508 } : { src: 3000, out: 2480 };
+
+
+/* Canvas -> Blob. Nella WebView Android canvas.toBlob e convertToBlob possono impiegare
+   4-13 s anche su immagini piccole (misurato), mentre toDataURL e' sempre rapido. */
+export function dataUrlToBlob(u) {
+  const i = u.indexOf(','), bin = atob(u.slice(i + 1)), a = new Uint8Array(bin.length);
+  for (let k = 0; k < bin.length; k++) a[k] = bin.charCodeAt(k);
+  return new Blob([a], { type: u.slice(5, u.indexOf(';')) });
+}
+export const canvasToBlob = (c, type = 'image/jpeg', q = 0.9) => {
+  try { return Promise.resolve(dataUrlToBlob(c.toDataURL(type, q))); } catch (_) { /* ripiega su toBlob */ }
+  return new Promise((r) => c.toBlob(r, type, q));
+};

@@ -1,5 +1,5 @@
 import { buildPdf } from './pdfmaker.js';
-import { diag, $, sleep, uid, toast, busy, show, nav, bus, nativeApp, nativeSend, sheet, camEnabled, qualLimits, isBusy } from './util.js';
+import { canvasToBlob, diag, $, sleep, uid, toast, busy, show, nav, bus, nativeApp, nativeSend, sheet, camEnabled, qualLimits, isBusy } from './util.js';
 
 /* ============================================================
    Utility
@@ -9,19 +9,6 @@ const maxOut = () => qualLimits().out;   // lato massimo della pagina raddrizzat
 const PREVIEW = 1200;                    // lato dell'anteprima usata durante le modifiche
 const PREVIEW_SRC = 1600;                // lato della sorgente ridotta da cui si calcola l'anteprima
 
-// Nella WebView Android canvas.toBlob su immagini grandi puo' impiegare >10 s,
-// mentre toDataURL e' rapido: per i JPEG oltre 2 MP si usa quello.
-function dataUrlToBlob(u) {
-  const i = u.indexOf(','), bin = atob(u.slice(i + 1)), a = new Uint8Array(bin.length);
-  for (let k = 0; k < bin.length; k++) a[k] = bin.charCodeAt(k);
-  return new Blob([a], { type: u.slice(5, u.indexOf(';')) });
-}
-const canvasToBlob = (c, type = 'image/jpeg', q = 0.9) => {
-  if (type === 'image/jpeg' && c.width * c.height > 2e6) {
-    try { return Promise.resolve(dataUrlToBlob(c.toDataURL(type, q))); } catch (_) { /* ripiega su toBlob */ }
-  }
-  return new Promise((r) => c.toBlob(r, type, q));
-};
 const fmtStamp = (t) => new Date(t).toLocaleString('it-IT', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' });
 function defaultName() {
   const d = new Date(); const p = (n) => String(n).padStart(2, '0');
@@ -655,18 +642,11 @@ async function runBench() {
   x.fillStyle = g; x.fillRect(0, 0, W, H); x.fillStyle = '#222'; for (let i = 0; i < 200; i++) x.fillRect((i * 97) % W, (i * 53) % H, 40, 6);
   T('disegno 6 MP', t);
   t = performance.now(); const blob = await canvasToBlob(c, 'image/jpeg', 0.93); T('JPEG 6 MP', t);
-  // Varianti di codifica: quale e' veloce nella WebView?
+  // Confronto con il metodo lento della WebView
   const tryEnc = async (k, fn) => { const t1 = performance.now(); try { await fn(); T(k, t1); } catch (e) { R[k] = 'errore'; } };
-  const g2 = document.createElement('canvas'); g2.width = W; g2.height = H; g2.getContext('2d').drawImage(c, 0, 0);
-  await tryEnc('JPEG canvas normale', () => canvasToBlob(g2, 'image/jpeg', 0.93));
-  await tryEnc('JPEG toDataURL', () => c.toDataURL('image/jpeg', 0.93));
-  if (typeof OffscreenCanvas !== 'undefined') await tryEnc('JPEG OffscreenCanvas', async () => {
-    const oc2 = new OffscreenCanvas(W, H); oc2.getContext('2d').drawImage(c, 0, 0); await oc2.convertToBlob({ type: 'image/jpeg', quality: 0.93 });
-  });
   const sm = rcanvas(); sm.width = 1500; sm.height = 1000; sm.getContext('2d', { willReadFrequently: true }).drawImage(c, 0, 0, 1500, 1000);
-  await tryEnc('JPEG 1,5 MP', () => canvasToBlob(sm, 'image/jpeg', 0.93));
-  await tryEnc('PNG 1,5 MP', () => canvasToBlob(sm, 'image/png'));
-  await tryEnc('WebP 1,5 MP', () => canvasToBlob(sm, 'image/webp', 0.9));
+  await tryEnc('JPEG 1,5 MP (metodo usato)', () => canvasToBlob(sm, 'image/jpeg', 0.93));
+  await tryEnc('JPEG 1,5 MP (toBlob)', () => new Promise((r) => sm.toBlob(r, 'image/jpeg', 0.93)));
   t = performance.now(); const bmp = await createImageBitmap(blob); bmp.close && bmp.close(); T('decodifica JPEG', t);
   t = performance.now(); const m = cv.imread(c); T('imread', t);
   t = performance.now(); const g1 = new cv.Mat(); cv.cvtColor(m, g1, cv.COLOR_RGBA2GRAY); cv.GaussianBlur(g1, g1, new cv.Size(5, 5), 0); T('grigio+sfocatura', t);
@@ -834,7 +814,8 @@ function handleAuto(q) {
 
 async function grabFrame() {
   // Prima prova lo scatto a piena risoluzione, altrimenti il fotogramma video
-  if (window.ImageCapture && state.track) {
+  const t0 = performance.now();
+  if (window.ImageCapture && state.track && !nativeApp()) {
     try {
       const ic = new ImageCapture(state.track);
       const blob = await ic.takePhoto(state.torch ? { fillLightMode: 'flash' } : {});
@@ -844,7 +825,9 @@ async function grabFrame() {
   const v = $('#video'), c = $('#grab');
   c.width = v.videoWidth; c.height = v.videoHeight;
   c.getContext('2d', { willReadFrequently: true }).drawImage(v, 0, 0);
-  return canvasToBlob(c, 'image/jpeg', 0.95);
+  const jb = await canvasToBlob(c, 'image/jpeg', 0.95);
+  diag.shot = Math.round(performance.now() - t0);
+  return jb;
 }
 
 async function capture() {

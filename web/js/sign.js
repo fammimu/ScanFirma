@@ -1,4 +1,4 @@
-import { $, uid, clamp, esc, fmtDate, fmtTime, fmtWhen, toast, busy, isBusy, show, nav, sheet, ask, confirmBox, downloadBlob, nativeApp, nativeSend, versionLabel, checkUpdate, openExternal, camEnabled, camPref, diag, desktopApp, setCamPref, qualPref, setQualPref, bus } from './util.js';
+import { $, uid, clamp, esc, fmtDate, fmtTime, fmtWhen, toast, busy, isBusy, show, nav, sheet, ask, confirmBox, downloadBlob, nativeApp, nativeSend, versionLabel, checkUpdate, openExternal, camEnabled, camPref, canvasToBlob, diag, desktopApp, setCamPref, qualPref, setQualPref, bus } from './util.js';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdf.worker.min.js', import.meta.url).href;
 
@@ -229,7 +229,7 @@ async function imagesToPdf(files){
     const c = document.createElement('canvas'); c.width=Math.round(im.naturalWidth*sc); c.height=Math.round(im.naturalHeight*sc);
     const ctx=c.getContext('2d'); ctx.fillStyle='#fff'; ctx.fillRect(0,0,c.width,c.height); ctx.drawImage(im,0,0,c.width,c.height);
     URL.revokeObjectURL(im.src);
-    const jpg = await doc.embedJpg(await (await new Promise(r=>c.toBlob(r,'image/jpeg',.9))).arrayBuffer());
+    const jpg = await doc.embedJpg(await (await canvasToBlob(c,'image/jpeg',.9)).arrayBuffer());
     const W = 595.28, H = W * c.height / c.width;
     const p = doc.addPage([W,H]); p.drawImage(jpg,{x:0,y:0,width:W,height:H});
   }
@@ -908,7 +908,7 @@ async function flatten(d, withHistory=false){
       const c = document.createElement('canvas'); c.width=Math.floor(vp.width); c.height=Math.floor(vp.height);
       const x = c.getContext('2d'); x.fillStyle='#fff'; x.fillRect(0,0,c.width,c.height);
       await pg.render({canvasContext:x, viewport:vp}).promise;
-      const jpg = await out.embedJpg(await (await new Promise(r=>c.toBlob(r,'image/jpeg',.9))).arrayBuffer());
+      const jpg = await out.embedJpg(await (await canvasToBlob(c,'image/jpeg',.9)).arrayBuffer());
       const p = out.addPage([vp1.width, vp1.height]); p.drawImage(jpg,{x:0,y:0,width:vp1.width,height:vp1.height});
     }
   }
@@ -1025,6 +1025,7 @@ function diagSheet() {
     ['Core CPU', navigator.hardwareConcurrency || '?'], ['Memoria (GB, stima)', navigator.deviceMemory || '?'],
     ['Motore OpenCV pronto dopo (ms)', diag.cvReady || '…'], ['Riscaldamento OpenCV (ms)', diag.warm || 'in corso/non fatto'],
   ];
+  if (diag.shot) base.push(['Ultimo scatto (ms)', diag.shot]);
   if (diag.scan) base.push(['Ultima scansione', diag.scan.px], ['  decodifica (ms)', diag.scan.decode], ['  JPEG (ms)', diag.scan.jpeg], ['  rilevamento (ms)', diag.scan.detect]);
   const s = sheet(`<h3>Diagnostica prestazioni</h3><table class="small" style="width:100%" id="dgT">${base.map((r) => row(...r)).join('')}</table>
     <div class="acts"><button class="btn pri" data-a="run">Esegui prova di velocità</button><button class="btn" data-a="cp">Copia</button></div><p class="small" id="dgN">Confronta i numeri su app e PWA: valori più bassi sono meglio.</p>`);
