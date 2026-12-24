@@ -53,6 +53,7 @@
     </div>
 
     <main class="home-main" id="tab-scan">
+      <div id="scSelBar" class="selbar" hidden><button class="x" data-s="cancel" aria-label="Annulla selezione"><svg><use href="#i-close"/></svg></button><b class="cnt"></b><button data-s="del" class="red" aria-label="Elimina selezionate"><svg><use href="#i-trash"/></svg><span>Elimina</span></button></div>
       <div id="doc-list" class="doc-grid"></div>
       <div id="empty" class="scan-empty">
         <h2>Nessuna scansione</h2>
@@ -63,6 +64,7 @@
     <main class="home-main fm" id="tab-sign">
       <div class="search"><input id="q" type="search" placeholder="Cerca documenti"><select id="sortSel" aria-label="Ordina"><option value="recent">Recenti</option><option value="name">Nome</option><option value="status">Stato</option></select></div>
       <div class="seg" id="filt"><button data-f="all" class="on">Tutti</button><button data-f="draft">Bozze</button><button data-f="done">Completati</button></div>
+      <div id="selBar" class="selbar" hidden><button class="x" data-s="cancel" aria-label="Annulla selezione"><svg><use href="#i-close"/></svg></button><b class="cnt"></b><button data-s="dup"><svg><use href="#i-pages"/></svg><span>Duplica</span></button><button data-s="del" class="red"><svg><use href="#i-trash"/></svg><span>Elimina</span></button></div>
       <div id="docList"></div>
     </main>
 

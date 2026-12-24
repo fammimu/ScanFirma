@@ -108,7 +108,7 @@ export function applyCamMode() {
 }
 
 /** Versione della PWA (nell'app Android si mostra invece quella dell'APK) */
-export const WEB_VERSION = '1.0.9';
+export const WEB_VERSION = '1.0.10';
 export function versionLabel() {
   try { if (nativeApp()) return 'Versione ' + window.AndroidBridge.appVersion(); } catch (_) { /* ignora */ }
   if (desktopApp()) return 'Versione desktop ' + (window.ScanfirmaDesktop.version || WEB_VERSION) + (window.ScanfirmaDesktop.portable ? ' portatile' : '');
@@ -186,3 +186,74 @@ export const canvasToBlob = (c, type = 'image/jpeg', q = 0.9) => {
   try { return Promise.resolve(dataUrlToBlob(c.toDataURL(type, q))); } catch (_) { /* ripiega su toBlob */ }
   return new Promise((r) => c.toBlob(r, type, q));
 };
+
+
+/* ---------- formati ---------- */
+export function fmtSize(n) {
+  if (!(n >= 0)) return '—';
+  if (n < 1024) return n + ' byte';
+  if (n < 1048576) return (n / 1024).toFixed(1).replace('.', ',') + ' KB';
+  return (n / 1048576).toFixed(2).replace('.', ',') + ' MB';
+}
+export const fmtFull = (ts) => {
+  const s = new Date(ts).toLocaleString('it-IT', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  return s.charAt(0).toUpperCase() + s.slice(1);
+};
+
+/* ---------- gesti sulle card di una lista ----------
+   tocco = onClick; tocco lungo = onLong (parte al rilascio); trascinamento a sinistra = onSwipeLeft.
+   o: { ignore, onClick(card,e), onLong(card), onSwipeLeft(card), canSwipe() } */
+// Dopo un tocco lungo o uno swipe la barra di selezione puo' comparire sotto il dito: il click
+// generato da quello stesso gesto va scartato. Un nuovo tocco (pointerdown) annulla il blocco.
+let swallow = false;
+window.addEventListener('pointerdown', () => { swallow = false; }, true);
+window.addEventListener('keydown', () => { swallow = false; }, true);
+window.addEventListener('click', (e) => { if (swallow) { swallow = false; e.stopPropagation(); e.preventDefault(); } }, true);
+export function cardGestures(box, cardSel, o) {
+  const SW = 90;
+  let g = null, fired = false;
+  const reset = () => {
+    if (!g) return;
+    clearTimeout(g.t); g.card.classList.remove('pressing');
+    if (g.swiping) { g.card.style.transform = ''; g.card.classList.remove('swiping', 'swarmed'); }
+    g = null;
+  };
+  box.addEventListener('pointerdown', (e) => {
+    fired = false;
+    const card = e.target.closest(cardSel);
+    if (!card || (o.ignore && e.target.closest(o.ignore)) || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    reset();
+    g = { x: e.clientX, y: e.clientY, card, ready: false, swiping: false, dx: 0, t: setTimeout(() => {
+      if (!g || g.swiping) return;
+      g.ready = true; card.classList.add('pressing');
+      try { navigator.vibrate && navigator.vibrate(25); } catch (_) { /* ignora */ }
+    }, 500) };
+  });
+  box.addEventListener('pointermove', (e) => {
+    if (!g) return;
+    const dx = e.clientX - g.x, dy = e.clientY - g.y;
+    if (g.swiping) { g.dx = Math.min(0, dx); g.card.style.transform = `translateX(${g.dx}px)`; g.card.classList.toggle('swarmed', g.dx < -SW); return; }
+    if (Math.hypot(dx, dy) > 10) {
+      if (o.onSwipeLeft && (!o.canSwipe || o.canSwipe()) && !g.ready && dx < 0 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+        g.swiping = true; clearTimeout(g.t);
+        try { box.setPointerCapture(e.pointerId); } catch (_) { /* ignora */ }
+        g.card.classList.add('swiping');
+      } else reset();
+    }
+  });
+  box.addEventListener('pointerup', () => {
+    if (!g) return;
+    const { ready, swiping, dx, card } = g;
+    reset();
+    if (swiping) { fired = true; swallow = true; if (dx < -SW) o.onSwipeLeft(card); return; }
+    if (ready) { fired = true; swallow = true; o.onLong(card); }
+  });
+  ['pointercancel', 'pointerleave'].forEach((t) => box.addEventListener(t, (e) => { if (!g || !g.swiping || t === 'pointercancel') reset(); }));
+  box.addEventListener('scroll', reset, true);
+  box.addEventListener('contextmenu', (e) => { if (e.target.closest(cardSel)) e.preventDefault(); });
+  box.addEventListener('click', (e) => {
+    if (fired) { fired = false; return; }
+    const card = e.target.closest(cardSel);
+    if (card) o.onClick(card, e);
+  });
+}

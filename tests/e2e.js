@@ -94,6 +94,7 @@ const makePdf = (p) => p.evaluate(async () => {
     await p.click('#crop-full'); await p.click('#crop-ok');
     await p.waitForSelector('#view-doc.active');
     await p.waitForFunction(() => document.querySelector('#page-busy').hidden, null, { timeout: 60000 });
+    ok(await p.inputValue('#doc-name') === 'skew.jpg', 'nome con estensione nell\'editor: ' + await p.inputValue('#doc-name'));
   });
 
   await step('inclinazione automatica: rileva circa 4 gradi e poi resta stabile', async () => {
@@ -171,20 +172,68 @@ const makePdf = (p) => p.evaluate(async () => {
     await p.selectOption('#sortSel', 'recent');
   });
 
-  await step('long press duplica il documento, tocco breve lo apre, spostamento annulla', async () => {
+  await step('lista da firmare: swipe sinistra duplica, long press seleziona (duplica/elimina in blocco), dettagli', async () => {
     await wait(p, 500); await p.waitForSelector('.doc .t', { state: 'visible' });   // la lista si ridisegna dopo il cambio di ordinamento
-    const cdp = await ctx.newCDPSession(p); const r = await p.locator('.doc .t').first().boundingBox(); const x = r.x + 30, y = r.y + 5;
-    const n0 = await p.locator('.doc').count();
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y, id: 1 }] }); await wait(p, 800);
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    const cdp = await ctx.newCDPSession(p);
+    const touch = async (x, y, moves, hold) => {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y, id: 1 }] });
+      for (const [mx, my] of moves) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: mx, y: my, id: 1 }] });
+      await wait(p, hold || 50);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    };
+    const pos = async (i) => { const r = await p.locator('.doc .t').nth(i).boundingBox(); return { x: r.x + 30, y: r.y + 5 }; };
+    const n0 = await p.locator('.doc').count(); ok(n0 >= 2, 'servono almeno 2 documenti');
+    // swipe a sinistra: chiede il nome e crea la copia
+    let { x, y } = await pos(0);
+    await touch(x + 150, y, [[x + 100, y], [x + 40, y], [x - 20, y], [x - 60, y]]);
     await p.waitForSelector('#askIn', { timeout: 3000 }); ok((await p.inputValue('#askIn')).endsWith('(copia)'), 'nome copia');
     await p.click('#modals [data-a=ok]'); await wait(p, 500);
-    ok(await p.locator('.doc').count() === n0 + 1, 'copia non creata');
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y, id: 1 }] });
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y + 40, id: 1 }] }); await wait(p, 800);
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-    ok(await p.locator('#askIn').count() === 0, 'lo spostamento non ha annullato');
+    ok(await p.locator('.doc').count() === n0 + 1, 'copia da swipe non creata');
+    // un piccolo trascinamento non duplica
+    ({ x, y } = await pos(0));
+    await touch(x + 100, y, [[x + 80, y]]); await wait(p, 200);
+    ok(await p.locator('#askIn').count() === 0, 'swipe troppo corto');
+    // long press: seleziona e attiva la selezione multipla
+    ({ x, y } = await pos(0)); await touch(x, y, [], 800);
+    await p.waitForSelector('#selBar:not([hidden])', { timeout: 2000 });
+    ok((await p.textContent('#selBar .cnt')).startsWith('1 '), 'conteggio 1');
+    ok(await p.locator('.doc.sel').count() === 1, 'card selezionata');
+    await p.locator('.doc .t').nth(1).tap(); ok((await p.textContent('#selBar .cnt')).startsWith('2 '), 'tocco aggiunge alla selezione');
+    ok(await p.locator('#view-editor.active').count() === 0, 'in selezione il tocco non apre');
+    await p.click('#selBar [data-s=dup]'); await wait(p, 600);
+    ok(await p.locator('.doc').count() === n0 + 3, 'duplicazione multipla');
+    ok(await p.locator('#askIn').count() === 0, 'nessuna richiesta di nome');
+    ok(await p.locator('#selBar').isHidden(), 'selezione chiusa dopo il duplicato');
+    const names = await p.$$eval('.doc .t', (a) => a.map((q) => q.textContent)); ok(new Set(names).size === names.length, 'nomi duplicati: ' + names.join('|'));
+    // selezione + elimina
+    ({ x, y } = await pos(0)); await touch(x, y, [], 800); await p.waitForSelector('#selBar:not([hidden])');
+    await p.click('#selBar [data-s=del]'); await p.waitForSelector('#modals [data-a=ok]'); await p.click('#modals [data-a=ok]'); await wait(p, 500);
+    ok(await p.locator('.doc').count() === n0 + 2, 'eliminazione multipla');
+    // annulla selezione
+    ({ x, y } = await pos(0)); await touch(x, y, [], 800); await p.click('#selBar [data-s=cancel]');
+    ok(await p.locator('#selBar').isHidden() && await p.locator('.doc.sel').count() === 0, 'annulla selezione');
+    // dettagli dal menu
+    await p.locator('.doc [data-m]').first().click(); await p.waitForSelector('#modals [data-a=info]'); await p.click('#modals [data-a=info]');
+    await p.waitForSelector('#modals .dt');
+    const t = await p.textContent('#modals .dt');
+    ok(/Nome file.*\.pdf/.test(t) && /Dimensione.*(KB|MB|byte)/.test(t) && /Creato/.test(t) && /Ultima modifica/.test(t), 'dettagli: ' + t);
+    await p.click('#modals [data-a=ok]');
+    // tocco breve apre
     await p.tap('.doc .t >> nth=0'); await p.waitForSelector('#view-editor.active'); await p.click('#edBack'); await p.waitForSelector('#view-home.active');
+  });
+
+  await step('scansioni: long press seleziona, elimina in blocco', async () => {
+    await p.click('.home-tab[data-tab=scan]'); await wait(p, 600); await p.waitForSelector('.doc-card');
+    const cdp = await ctx.newCDPSession(p);
+    const n0 = await p.locator('.doc-card').count();
+    const r = await p.locator('.doc-card').first().boundingBox();
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: r.x + 30, y: r.y + 30, id: 1 }] }); await wait(p, 800);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await p.waitForSelector('#scSelBar:not([hidden])'); ok(await p.locator('.doc-card.sel').count() === 1, 'scansione selezionata');
+    ok(await p.locator('#view-doc.active').count() === 0, 'la selezione non apre la scansione');
+    await p.click('#scSelBar [data-s=del]'); await p.waitForSelector('#modals [data-a=ok]'); await p.click('#modals [data-a=ok]'); await wait(p, 500);
+    ok(await p.locator('.doc-card').count() === n0 - 1, 'scansione non eliminata'); ok(await p.locator('#scSelBar').isHidden(), 'barra ancora visibile');
+    await p.click('.home-tab[data-tab=sign]');
   });
 
   await step('testi salvati: categorie, filtro, riordino', async () => {

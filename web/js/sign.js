@@ -1,4 +1,4 @@
-import { $, uid, clamp, esc, fmtDate, fmtTime, fmtWhen, toast, busy, isBusy, show, nav, sheet, ask, confirmBox, downloadBlob, nativeApp, nativeSend, versionLabel, checkUpdate, openExternal, camEnabled, camPref, canvasToBlob, diag, desktopApp, setCamPref, qualPref, setQualPref, bus } from './util.js';
+import { $, uid, clamp, esc, fmtDate, fmtTime, fmtWhen, toast, busy, isBusy, show, nav, sheet, ask, confirmBox, downloadBlob, nativeApp, nativeSend, versionLabel, checkUpdate, openExternal, camEnabled, camPref, cardGestures, fmtSize, fmtFull, canvasToBlob, diag, desktopApp, setCamPref, qualPref, setQualPref, bus } from './util.js';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdf.worker.min.js', import.meta.url).href;
 
@@ -66,6 +66,7 @@ export async function renderSignHome(){
   docs = docs.filter(d => (filt==='all' || d.status===filt) && (!q || d.title.toLowerCase().includes(q)));
   const box = $('#docList');
   if (!docs.length){
+    SEL.clear(); updSel();
     box.innerHTML = tot ? '<div class="empty">Nessun risultato</div>' :
       `<div class="empty"><svg viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 17c1.5-.5 2-3 3-3s0 2.5 1 2.5 1.5-1.5 2.5-1.5"/></svg>
        <p><b>Devi firmare un documento?</b><br>Tocca <b>Importa</b> per scegliere un PDF o una foto, oppure scansiona un foglio e premi <b>Firma</b>. Poi tocca dove vuoi firmare e scarica il PDF.</p></div>`;
@@ -75,43 +76,68 @@ export async function renderSignHome(){
     <img src="${d.thumb||''}" alt="">
     <div class="i"><div class="t">${esc(d.title)}</div><div class="d">${d.pages.length} ${d.pages.length===1?'pagina':'pagine'} &middot; ${fmtWhen(d.updated)}</div>
     <span class="chip ${d.status==='done'?'done':''}">${d.status==='done'?'Completato':'Bozza'}</span></div>
-    <button class="ib" data-m="1" aria-label="Opzioni">${ICON.more}</button></div>`).join('');
+    <button class="ib" data-m="1" aria-label="Opzioni">${ICON.more}</button>
+    <span class="selmark"><svg><use href="#i-check"/></svg></span><span class="swh">${ICON.copy}Duplica</span></div>`).join('');
+  [...SEL].forEach(id=>{ if (!docs.some(d=>d.id===id)) SEL.delete(id); });
+  updSel();
+}
+function makeCopy(d, title){
+  return {...d, id:uid(), title, created:Date.now(), updated:Date.now(), status:'draft', out:null,
+    items: JSON.parse(JSON.stringify(d.items)), events:[{t:Date.now(), m:'Creato come copia di "'+d.title+'" da '+who()}]};
 }
 async function duplicateDoc(d){
   const t = await ask('Nome della copia', d.title+' (copia)'); if (!t) return;
-  const c = {...d, id:uid(), title:t.trim()||d.title, created:Date.now(), updated:Date.now(), status:'draft', out:null,
-    items: JSON.parse(JSON.stringify(d.items)), events:[{t:Date.now(), m:'Creato come copia di "'+d.title+'" da '+who()}]};
-  await DB.put(c); refreshHome(); toast('Copia creata');
+  await DB.put(makeCopy(d, t.trim()||d.title)); refreshHome(); toast('Copia creata');
 }
-/* tocco normale = apre; tocco lungo = duplica (parte al rilascio, cosi' il dito non chiude subito la finestra) */
-let lp = null, lpFired = false;
-const lpCancel = ()=>{ if (lp){ clearTimeout(lp.t); lp.card && lp.card.classList.remove('pressing'); lp = null; } };
-$('#docList').addEventListener('pointerdown', e=>{
-  const card = e.target.closest('.doc'); lpFired = false;
-  if (!card || e.target.closest('[data-m]') || (e.pointerType==='mouse' && e.button!==0)) return;
-  lpCancel();
-  lp = {x:e.clientX, y:e.clientY, id:card.dataset.id, card, ready:false, t:setTimeout(()=>{
-    if (!lp) return; lp.ready = true; card.classList.add('pressing');
-    try{ navigator.vibrate && navigator.vibrate(25); }catch(_){}
-  }, 500)};
+/* nome della copia senza chiedere: "X (copia)", "X (copia 2)", ... */
+function autoCopyName(title, taken){
+  const base = title.replace(/ \(copia(?: \d+)?\)$/,'');
+  let n = 1, t;
+  do { t = base + (n===1 ? ' (copia)' : ' (copia '+n+')'); n++; } while (taken.has(t));
+  taken.add(t); return t;
+}
+
+/* ---------- selezione multipla ---------- */
+const SEL = new Set();
+const selBar = $('#selBar');
+function updSel(){
+  const on = SEL.size > 0;
+  selBar.hidden = !on;
+  $('#tab-sign').classList.toggle('sel-mode', on);
+  selBar.querySelector('.cnt').textContent = SEL.size + (SEL.size===1 ? ' selezionato' : ' selezionati');
+  document.querySelectorAll('#docList .doc').forEach(c=>c.classList.toggle('sel', SEL.has(c.dataset.id)));
+}
+function clearSel(){ SEL.clear(); updSel(); }
+function toggleSel(id){ SEL.has(id) ? SEL.delete(id) : SEL.add(id); updSel(); }
+selBar.addEventListener('click', async e=>{
+  const a = e.target.closest('[data-s]')?.dataset.s; if (!a) return;
+  if (a==='cancel') return clearSel();
+  const ids = [...SEL]; if (!ids.length) return;
+  if (a==='dup'){
+    const all = await DB.all(), taken = new Set(all.map(d=>d.title));
+    for (const id of ids){ const d = all.find(x=>x.id===id); if (d) await DB.put(makeCopy(d, autoCopyName(d.title, taken))); }
+    clearSel(); refreshHome(); toast(ids.length===1 ? 'Copia creata' : ids.length+' copie create');
+  }
+  if (a==='del'){
+    const msg = ids.length===1 ? 'Il documento selezionato verrà rimosso da questo dispositivo.' : 'I '+ids.length+' documenti selezionati verranno rimossi da questo dispositivo.';
+    if (await confirmBox(ids.length===1 ? 'Eliminare il documento?' : 'Eliminare '+ids.length+' documenti?', msg, 'Elimina', true)){
+      for (const id of ids) await DB.del(id);
+      clearSel(); refreshHome();
+    }
+  }
 });
-$('#docList').addEventListener('pointermove', e=>{ if (lp && Math.hypot(e.clientX-lp.x, e.clientY-lp.y) > 10) lpCancel(); });
-$('#docList').addEventListener('pointerup', async ()=>{
-  if (!lp) return;
-  const {ready, id} = lp; lpCancel();
-  if (!ready) return;
-  lpFired = true;                       // il click che segue non deve aprire il documento
-  const d = await DB.get(id); if (d) duplicateDoc(d);
-});
-['pointercancel','pointerleave'].forEach(t=>$('#docList').addEventListener(t, lpCancel));
-$('#docList').addEventListener('scroll', lpCancel, true);
-$('#docList').addEventListener('contextmenu', e=>{ if (e.target.closest('.doc')) e.preventDefault(); });
-$('#docList').addEventListener('click', async e=>{
-  if (lpFired){ lpFired = false; return; }   // il click che segue un tocco lungo non apre il documento
-  const card = e.target.closest('.doc'); if (!card) return;
-  const id = card.dataset.id;
-  if (e.target.closest('[data-m]')) return docMenu(id);
-  openDoc(id);
+/* tocco = apre (o seleziona se la selezione e' attiva); tocco lungo = avvia la selezione; trascina a sinistra = duplica */
+cardGestures($('#docList'), '.doc', {
+  ignore: '[data-m]',
+  canSwipe: ()=>SEL.size===0,
+  onLong: card=>{ toggleSel(card.dataset.id); },
+  onSwipeLeft: async card=>{ const d = await DB.get(card.dataset.id); if (d) duplicateDoc(d); },
+  onClick: (card, e)=>{
+    const id = card.dataset.id;
+    if (SEL.size) return toggleSel(id);
+    if (e.target.closest('[data-m]')) return docMenu(id);
+    openDoc(id);
+  }
 });
 async function shareOut(d){
   const blob = new Blob([d.out],{type:'application/pdf'}), name = outName(d);
@@ -122,12 +148,26 @@ async function shareOut(d){
   }catch(e){ if (e && e.name==='AbortError') return; console.error(e); }
   downloadBlob(blob, name); toast('Condivisione non disponibile: file scaricato');
 }
+function showDetails(d){
+  const row = (k,v)=>`<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`;
+  const size = d.pdf ? (d.pdf.byteLength ?? d.pdf.size) : null;
+  const s = sheet(`<h2>Dettagli</h2><table class="dt">
+    ${row('Nome file', d.title+'.pdf')}
+    ${row('Dimensione', fmtSize(size))}
+    ${d.status==='done' && d.out ? row('PDF firmato', outName(d)+' · '+fmtSize(d.out.byteLength ?? d.out.size)) : ''}
+    ${row('Pagine', String(d.pages.length))}
+    ${row('Creato', fmtFull(d.created))}
+    ${row('Ultima modifica', fmtFull(d.updated))}</table>
+    <div class="acts"><button class="btn pri" data-a="ok">Chiudi</button></div>`);
+  s.el.onclick = e=>{ if (e.target.closest('[data-a]')) s.close(); };
+}
 async function docMenu(id){
   const d = await DB.get(id);
   const s = sheet(`<h2>${esc(d.title)}</h2><div class="list">
     <button data-a="ren">${ICON.pen}Rinomina</button>
     <button data-a="dup">${ICON.copy}Duplica (usa come modello)</button>
     ${d.status==='done'?`<button data-a="dl">${ICON.dl}Scarica PDF firmato</button><button data-a="shr">${ICON.share}Condividi PDF firmato</button>`:''}
+    <button data-a="info">${ICON.note}Dettagli</button>
     <button data-a="hist">${ICON.clock}Cronologia</button>
     <button data-a="del" class="red">${ICON.trash}Elimina</button></div>`);
   s.el.onclick = async e=>{
@@ -137,6 +177,7 @@ async function docMenu(id){
     if (a==='dup') await duplicateDoc(d);
     if (a==='dl'){ downloadBlob(new Blob([d.out],{type:'application/pdf'}), outName(d)); }
     if (a==='shr') await shareOut(d);
+    if (a==='info') showDetails(d);
     if (a==='hist') showHistory(d);
     if (a==='del'){ if (await confirmBox('Eliminare il documento?', 'Il documento "'+esc(d.title)+'" verrà rimosso da questo dispositivo.', 'Elimina', true)){ await DB.del(id); refreshHome(); } }
   };

@@ -1,5 +1,5 @@
 import { buildPdf } from './pdfmaker.js';
-import { canvasToBlob, diag, $, sleep, uid, toast, busy, show, nav, bus, nativeApp, nativeSend, sheet, camEnabled, qualLimits, isBusy } from './util.js';
+import { cardGestures, confirmBox, canvasToBlob, diag, $, sleep, uid, toast, busy, show, nav, bus, nativeApp, nativeSend, sheet, camEnabled, qualLimits, isBusy } from './util.js';
 
 /* ============================================================
    Utility
@@ -666,8 +666,45 @@ const refreshHome = () => bus.refreshHome();
 /* ============================================================
    HOME
    ============================================================ */
+const SELS = new Set();
+function updSelScan() {
+  const bar = $('#scSelBar'), on = SELS.size > 0;
+  bar.hidden = !on;
+  $('#doc-list').classList.toggle('sel-mode', on);
+  bar.querySelector('.cnt').textContent = SELS.size + (SELS.size === 1 ? ' selezionata' : ' selezionate');
+  document.querySelectorAll('#doc-list .doc-card').forEach((c) => c.classList.toggle('sel', SELS.has(c.dataset.id)));
+}
+function clearSelScan() { SELS.clear(); updSelScan(); }
+let scanGestures = false;
+function bindScanGestures() {
+  if (scanGestures) return; scanGestures = true;
+  $('#scSelBar').addEventListener('click', async (e) => {
+    const a = e.target.closest('[data-s]')?.dataset.s; if (!a) return;
+    if (a === 'cancel') return clearSelScan();
+    const ids = [...SELS]; if (!ids.length) return;
+    const msg = ids.length === 1 ? 'La scansione selezionata verrà rimossa da questo dispositivo.' : `Le ${ids.length} scansioni selezionate verranno rimosse da questo dispositivo.`;
+    if (!(await confirmBox(ids.length === 1 ? 'Eliminare la scansione?' : `Eliminare ${ids.length} scansioni?`, msg, 'Elimina', true))) return;
+    for (const id of ids) await db.del(id);
+    clearSelScan(); refreshHome();
+  });
+  cardGestures($('#doc-list'), '.doc-card', {
+    onLong: (card) => { SELS.has(card.dataset.id) ? SELS.delete(card.dataset.id) : SELS.add(card.dataset.id); updSelScan(); },
+    onClick: async (card, e) => {
+      const id = card.dataset.id;
+      if (SELS.size) { SELS.has(id) ? SELS.delete(id) : SELS.add(id); updSelScan(); return; }
+      if (e.target.closest('.del')) {
+        const d = (await db.all()).find((x) => x.id === id); if (!d) return;
+        if (!confirm(`Eliminare definitivamente "${d.name}"?`)) return;
+        await db.del(id); refreshHome(); return;
+      }
+      const d = (await db.all()).find((x) => x.id === id); if (d) openDoc(d);
+    },
+  });
+}
+
 export async function renderScanHome() {
   revokeUrls();
+  bindScanGestures();
   const docs = (await db.all()).sort((a, b) => b.updated - a.updated);
   const list = $('#doc-list');
   list.innerHTML = '';
@@ -675,22 +712,22 @@ export async function renderScanHome() {
   for (const d of docs) {
     const card = document.createElement('div');
     card.className = 'doc-card';
+    card.dataset.id = d.id;
     const th = d.pages[0] && (d.pages[0].thumb || d.pages[0].original);
     card.innerHTML = `<div class="th"></div><div class="meta"><b></b><small></small></div>
-      <button class="del" aria-label="Elimina"><svg><use href="#i-trash"/></svg></button>`;
+      <button class="del" aria-label="Elimina"><svg><use href="#i-trash"/></svg></button>
+      <span class="selmark"><svg><use href="#i-check"/></svg></span>`;
     if (th) card.querySelector('.th').style.backgroundImage = `url(${objUrl(th)})`;
-    card.querySelector('b').textContent = d.name;
+    card.querySelector('b').textContent = fullName(d);
     card.querySelector('small').textContent = `${d.pages.length} pag. · ${fmtStamp(d.updated)}`;
-    card.addEventListener('click', () => openDoc(d));
-    card.querySelector('.del').addEventListener('click', async (e) => {
-      e.stopPropagation();
-      if (!confirm(`Eliminare definitivamente "${d.name}"?`)) return;
-      await db.del(d.id);
-      refreshHome();
-    });
     list.appendChild(card);
   }
+  [...SELS].forEach((id) => { if (!docs.some((d) => d.id === id)) SELS.delete(id); });
+  updSelScan();
 }
+
+// Nome con estensione, se il documento ne ha una (file importato)
+const fullName = (d) => d.name + (d.ext ? '.' + d.ext : '');
 
 function openDoc(d) {
   state.doc = d;
@@ -988,7 +1025,7 @@ async function showDoc() {
   if (!d || !d.pages.length) { state.doc = null; show('home'); refreshHome(); return; }
   state.pageIdx = Math.min(state.pageIdx, d.pages.length - 1);
   show('doc');
-  $('#doc-name').value = d.name;
+  $('#doc-name').value = fullName(d);
   buildFilterBar();
   await refreshPage();
   renderStrip();
@@ -1211,6 +1248,10 @@ async function importFiles(fileList, intoCurrent) {
   if (!files.length) return;
   if (!intoCurrent || !state.doc) { state.doc = newDoc(); state.pageIdx = 0; state.srcCache.clear(); state.warpCache.clear(); state.smallCache.clear(); state.prevCache.clear(); state.thumbKey = ''; }
   const first = state.doc.pages.length;
+  if (!first) {                         // nuovo documento da file: nome (ed estensione) del primo file
+    const m = /^(.*?)(?:\.([A-Za-z0-9]{2,5}))?$/.exec(files[0].name || '');
+    if (m && m[1]) { state.doc.name = m[1]; state.doc.ext = (m[2] || '').toLowerCase() || undefined; }
+  }
   try {
     for (let i = 0; i < files.length; i++) {
       busy(true, `Importazione ${i + 1} di ${files.length}`);
@@ -1277,7 +1318,11 @@ function bind() {
 
   // documento
   $('#doc-back').onclick = async () => { await saveDoc(); state.doc = null; show('home'); refreshHome(); };
-  $('#doc-name').onchange = (e) => { state.doc.name = e.target.value.trim() || defaultName(); saveDocSoon(); };
+  $('#doc-name').onchange = (e) => {
+    const d = state.doc; let v = e.target.value.trim();
+    if (d.ext && v.toLowerCase().endsWith('.' + d.ext.toLowerCase())) v = v.slice(0, -(d.ext.length + 1)).trim();
+    d.name = v || defaultName(); e.target.value = fullName(d); saveDocSoon();
+  };
   $('#prev-page').onclick = () => { if (state.pageIdx > 0) { state.pageIdx--; refreshPage(); renderStrip(); } };
   $('#next-page').onclick = () => { if (state.pageIdx < state.doc.pages.length - 1) { state.pageIdx++; refreshPage(); renderStrip(); } };
   $('#t-crop').onclick = () => openCrop(state.doc.pages[state.pageIdx], 'doc');
