@@ -9,7 +9,19 @@ const maxOut = () => qualLimits().out;   // lato massimo della pagina raddrizzat
 const PREVIEW = 1200;                    // lato dell'anteprima usata durante le modifiche
 const PREVIEW_SRC = 1600;                // lato della sorgente ridotta da cui si calcola l'anteprima
 
-const canvasToBlob = (c, type = 'image/jpeg', q = 0.9) => new Promise((r) => c.toBlob(r, type, q));
+// Nella WebView Android canvas.toBlob su immagini grandi puo' impiegare >10 s,
+// mentre toDataURL e' rapido: per i JPEG oltre 2 MP si usa quello.
+function dataUrlToBlob(u) {
+  const i = u.indexOf(','), bin = atob(u.slice(i + 1)), a = new Uint8Array(bin.length);
+  for (let k = 0; k < bin.length; k++) a[k] = bin.charCodeAt(k);
+  return new Blob([a], { type: u.slice(5, u.indexOf(';')) });
+}
+const canvasToBlob = (c, type = 'image/jpeg', q = 0.9) => {
+  if (type === 'image/jpeg' && c.width * c.height > 2e6) {
+    try { return Promise.resolve(dataUrlToBlob(c.toDataURL(type, q))); } catch (_) { /* ripiega su toBlob */ }
+  }
+  return new Promise((r) => c.toBlob(r, type, q));
+};
 const fmtStamp = (t) => new Date(t).toLocaleString('it-IT', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' });
 function defaultName() {
   const d = new Date(); const p = (n) => String(n).padStart(2, '0');
@@ -58,6 +70,7 @@ function initCv() {
     status.textContent = 'Pronto offline';
     status.className = 'pill ok';
     cvWaiters.splice(0).forEach((r) => r());
+    setTimeout(warmCv, 1200);
   };
   const check = () => {
     const c = window.cv;
@@ -596,6 +609,39 @@ async function addPhoto(blob) {
   return page;
 }
 
+
+
+/* Riscaldamento: la prima volta le funzioni di OpenCV girano in codice non ottimizzato
+   (nella WebView anche 10-40 s su una foto grande). Qualche passata su un'immagine
+   piccola, a pezzi e quando l'app e' ferma, le porta a regime prima della prima scansione. */
+let warmed = false;
+async function warmCv() {
+  if (warmed) return; warmed = true;
+  const t0 = performance.now(), mats = [];
+  const M = (m) => (mats.push(m), m);
+  try {
+    const W = 1000, H = 760;
+    const src = M(new cv.Mat(H, W, cv.CV_8UC4, new cv.Scalar(230, 230, 225, 255)));
+    cv.rectangle && cv.rectangle(src, new cv.Point(120, 80), new cv.Point(880, 680), new cv.Scalar(40, 40, 40, 255), 6);
+    for (let i = 0; i < 4; i++) {
+      while (isBusy() || nav.view === 'camera') await sleep(500);
+      const g = M(new cv.Mat()), b = M(new cv.Mat()), e = M(new cv.Mat()), r = M(new cv.Mat()), w = M(new cv.Mat()), af = M(new cv.Mat());
+      cv.cvtColor(src, g, cv.COLOR_RGBA2GRAY);
+      cv.GaussianBlur(g, b, new cv.Size(5, 5), 0);
+      cv.Canny(b, e, 50, 150);
+      cv.resize(src, r, new cv.Size(600, 456), 0, 0, cv.INTER_AREA);
+      const A = M(cv.matFromArray(4, 1, cv.CV_32FC2, [0, 0, W, 0, W, H, 0, H])), B = M(cv.matFromArray(4, 1, cv.CV_32FC2, [10, 5, 790, 12, 800, 1100, 0, 1090]));
+      cv.warpPerspective(src, w, M2(cv.getPerspectiveTransform(A, B)), new cv.Size(800, 1100), cv.INTER_LINEAR);
+      cv.warpAffine(src, af, M2(cv.getRotationMatrix2D(new cv.Point(W / 2, H / 2), -2, 1)), new cv.Size(W, H), cv.INTER_LINEAR, cv.BORDER_REPLICATE, new cv.Scalar());
+      const th = M(new cv.Mat()); cv.adaptiveThreshold(g, th, 255, cv.ADAPTIVE_THRESH_GAUSSIAN_C, cv.THRESH_BINARY, 31, 12);
+      const cl = new cv.CLAHE(3.0, new cv.Size(8, 8)), eq = M(new cv.Mat()); cl.apply(g, eq); cl.delete();
+      await sleep(30);
+    }
+  } catch (err) { console.warn('warmCv', err); }
+  mats.forEach((m) => { try { m.delete(); } catch (_) { /* gia' liberata */ } });
+  diag.warm = Math.round(performance.now() - t0);
+  function M2(m) { mats.push(m); return m; }
+}
 
 /* Prova di velocità (impostazioni → Diagnostica): stesse operazioni su APK e PWA */
 async function runBench() {

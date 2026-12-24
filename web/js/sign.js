@@ -1023,7 +1023,7 @@ function diagSheet() {
     ['Ambiente', nativeApp() ? 'App Android (WebView)' : desktopApp() ? 'Desktop' : 'Browser'],
     ['Versione Chromium/WebView', ch], ['Versione app', versionLabel()],
     ['Core CPU', navigator.hardwareConcurrency || '?'], ['Memoria (GB, stima)', navigator.deviceMemory || '?'],
-    ['Motore OpenCV pronto dopo (ms)', diag.cvReady || '…'],
+    ['Motore OpenCV pronto dopo (ms)', diag.cvReady || '…'], ['Riscaldamento OpenCV (ms)', diag.warm || 'in corso/non fatto'],
   ];
   if (diag.scan) base.push(['Ultima scansione', diag.scan.px], ['  decodifica (ms)', diag.scan.decode], ['  JPEG (ms)', diag.scan.jpeg], ['  rilevamento (ms)', diag.scan.detect]);
   const s = sheet(`<h3>Diagnostica prestazioni</h3><table class="small" style="width:100%" id="dgT">${base.map((r) => row(...r)).join('')}</table>
