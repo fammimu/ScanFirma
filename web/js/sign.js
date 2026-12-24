@@ -1,4 +1,4 @@
-import { $, uid, clamp, esc, fmtDate, fmtTime, fmtWhen, toast, busy, isBusy, show, nav, sheet, ask, confirmBox, downloadBlob, nativeApp, nativeSend, versionLabel, checkUpdate, openExternal, camEnabled, camPref, setCamPref, qualPref, setQualPref, bus } from './util.js';
+import { $, uid, clamp, esc, fmtDate, fmtTime, fmtWhen, toast, busy, isBusy, show, nav, sheet, ask, confirmBox, downloadBlob, nativeApp, nativeSend, versionLabel, checkUpdate, openExternal, camEnabled, camPref, diag, desktopApp, setCamPref, qualPref, setQualPref, bus } from './util.js';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdf.worker.min.js', import.meta.url).href;
 
@@ -1016,6 +1016,34 @@ function showHistory(d){
 }
 
 /* ---------- aggiornamenti (solo app Android) ---------- */
+function diagSheet() {
+  const ua = navigator.userAgent, ch = (ua.match(/Chrome\/([\d.]+)/) || [])[1] || '?';
+  const row = (k, v) => `<tr><td>${esc(k)}</td><td style="text-align:right"><b>${esc(String(v))}</b></td></tr>`;
+  const base = [
+    ['Ambiente', nativeApp() ? 'App Android (WebView)' : desktopApp() ? 'Desktop' : 'Browser'],
+    ['Versione Chromium/WebView', ch], ['Versione app', versionLabel()],
+    ['Core CPU', navigator.hardwareConcurrency || '?'], ['Memoria (GB, stima)', navigator.deviceMemory || '?'],
+    ['Motore OpenCV pronto dopo (ms)', diag.cvReady || '…'],
+  ];
+  if (diag.scan) base.push(['Ultima scansione', diag.scan.px], ['  decodifica (ms)', diag.scan.decode], ['  JPEG (ms)', diag.scan.jpeg], ['  rilevamento (ms)', diag.scan.detect]);
+  const s = sheet(`<h3>Diagnostica prestazioni</h3><table class="small" style="width:100%" id="dgT">${base.map((r) => row(...r)).join('')}</table>
+    <div class="acts"><button class="btn pri" data-a="run">Esegui prova di velocità</button><button class="btn" data-a="cp">Copia</button></div><p class="small" id="dgN">Confronta i numeri su app e PWA: valori più bassi sono meglio.</p>`);
+  let lines = base.map((r) => r.join(': '));
+  s.el.onclick = async (e) => {
+    const a = e.target.closest('[data-a]')?.dataset.a;
+    if (a === 'run') {
+      const n = s.el.querySelector('#dgN'); n.textContent = 'Prova in corso…';
+      try {
+        const R = await bus.runBench();
+        const t = s.el.querySelector('#dgT'); t.insertAdjacentHTML('beforeend', Object.entries(R).map(([k, v]) => row('Prova: ' + k + (k.startsWith('CPU') ? '' : ' (ms)'), v)).join(''));
+        lines = lines.concat(Object.entries(R).map(([k, v]) => 'Prova ' + k + ': ' + v)); n.textContent = 'Fatto.';
+      } catch (err) { n.textContent = 'Errore: ' + err.message; }
+    } else if (a === 'cp') {
+      try { await navigator.clipboard.writeText(lines.join('\n')); toast('Copiato'); } catch (_) { toast('Copia non riuscita'); }
+    }
+  };
+}
+
 async function updateFlow(manual){
   try{
     if (manual) busy(true,'Controllo aggiornamenti...');
@@ -1046,6 +1074,7 @@ function settingsSheet(){
     <button data-a="qual">${ICON.dl}Qualità scansioni: ${qualPref()==='high'?'alta (più lenta)':'standard (veloce)'}</button>
     <button data-a="cam">${ICON.cam}Fotocamera: ${camEnabled()?'attiva':'disattivata'} (tocca per ${camEnabled()?'disattivarla':'attivarla'})</button>
     ${nativeApp()?`<button data-a="upd">${ICON.dl}Controlla aggiornamenti</button>`:''}
+    <button data-a="diag">${ICON.dl}Diagnostica prestazioni</button>
     <button data-a="bkexp">${ICON.dl}Esporta backup (firme e testi)</button>
     <button data-a="bkimp">${ICON.file}Importa backup</button>
     <button data-a="clrsig">${ICON.trash}Elimina firme e sigle salvate (${(SIGS.sign||[]).length+(SIGS.initial||[]).length})</button></div>
@@ -1060,6 +1089,7 @@ function settingsSheet(){
     if (a==='qual'){ setQualPref(qualPref()==='high'?'std':'high'); toast('Vale per le nuove scansioni'); s.el.parentNode.remove(); settingsSheet(); return; }
     if (a==='cam'){ setCamPref(camEnabled()?'off':'on'); s.el.parentNode.remove(); settingsSheet(); return; }
     if (a==='upd'){ await updateFlow(true); return; }
+    if (a==='diag'){ diagSheet(); return; }
     if (a==='bkexp'){ await exportBackup(); return; }
     if (a==='bkimp'){ if (await importBackup()){ s.el.parentNode.remove(); settingsSheet(); } return; }
     if (a==='sigimg'){ await addSigFromImage(); const b = s.el.querySelector('[data-a=clrsig]'); if (b) b.lastChild.textContent = 'Elimina firme e sigle salvate ('+((SIGS.sign||[]).length+(SIGS.initial||[]).length)+')'; return; }

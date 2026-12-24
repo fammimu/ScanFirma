@@ -1,5 +1,5 @@
 import { buildPdf } from './pdfmaker.js';
-import { $, sleep, uid, toast, busy, show, nav, bus, nativeApp, nativeSend, sheet, camEnabled, qualLimits, isBusy } from './util.js';
+import { diag, $, sleep, uid, toast, busy, show, nav, bus, nativeApp, nativeSend, sheet, camEnabled, qualLimits, isBusy } from './util.js';
 
 /* ============================================================
    Utility
@@ -54,7 +54,7 @@ function initCv() {
   const status = $('#cv-status');
   const done = () => {
     if (cvReady) return;
-    cvReady = true;
+    cvReady = true; diag.cvReady = Math.round(performance.now());
     status.textContent = 'Pronto offline';
     status.className = 'pill ok';
     cvWaiters.splice(0).forEach((r) => r());
@@ -578,10 +578,15 @@ function newDoc() {
 // Aggiunge una foto (Blob) al documento corrente con rilevamento automatico dei bordi
 async function addPhoto(blob) {
   await whenCv();
+  const t0 = performance.now();
   const src = await blobToCanvas(blob);
+  const t1 = performance.now();
   const original = await canvasToBlob(src, 'image/jpeg', 0.93);
+  const t2 = performance.now();
   let corners = null;
   try { corners = detectQuad(src); } catch (e) { console.warn(e); }
+  const t3 = performance.now();
+  diag.scan = { px: src.width + '×' + src.height, decode: Math.round(t1 - t0), jpeg: Math.round(t2 - t1), detect: Math.round(t3 - t2) };
   const page = {
     id: uid(), original, corners: corners || defaultCorners(), detected: !!corners,
     rotation: 0, filter: 'enhance', bright: 0, contrast: 0, dirty: true
@@ -589,6 +594,33 @@ async function addPhoto(blob) {
   state.srcCache.set(page.id, src);
   state.doc.pages.push(page);
   return page;
+}
+
+
+/* Prova di velocità (impostazioni → Diagnostica): stesse operazioni su APK e PWA */
+async function runBench() {
+  await whenCv();
+  const R = {}, T = (k, t) => { R[k] = Math.round(performance.now() - t); };
+  const W = 3000, H = 2000;
+  let t = performance.now();
+  const c = rcanvas(); c.width = W; c.height = H;
+  const x = c.getContext('2d', { willReadFrequently: true });
+  const g = x.createLinearGradient(0, 0, W, H); g.addColorStop(0, '#fff'); g.addColorStop(1, '#888');
+  x.fillStyle = g; x.fillRect(0, 0, W, H); x.fillStyle = '#222'; for (let i = 0; i < 200; i++) x.fillRect((i * 97) % W, (i * 53) % H, 40, 6);
+  T('disegno 6 MP', t);
+  t = performance.now(); const blob = await canvasToBlob(c, 'image/jpeg', 0.93); T('JPEG 6 MP', t);
+  t = performance.now(); const bmp = await createImageBitmap(blob); bmp.close && bmp.close(); T('decodifica JPEG', t);
+  t = performance.now(); const m = cv.imread(c); T('imread', t);
+  t = performance.now(); const g1 = new cv.Mat(); cv.cvtColor(m, g1, cv.COLOR_RGBA2GRAY); cv.GaussianBlur(g1, g1, new cv.Size(5, 5), 0); T('grigio+sfocatura', t);
+  t = performance.now(); const o = new cv.Mat(); cv.resize(m, o, new cv.Size(1240, 1754), 0, 0, cv.INTER_AREA); T('ridimensiona', t);
+  t = performance.now();
+  const A = cv.matFromArray(4, 1, cv.CV_32FC2, [0, 0, W, 0, W, H, 0, H]), B = cv.matFromArray(4, 1, cv.CV_32FC2, [20, 10, 2480 - 10, 30, 2480, 3508 - 20, 0, 3508]);
+  const M = cv.getPerspectiveTransform(A, B), w = new cv.Mat(); cv.warpPerspective(m, w, M, new cv.Size(2480, 3508), cv.INTER_LINEAR);
+  T('raddrizza A4', t);
+  t = performance.now(); const oc = rcanvas(); cv.imshow(oc, w); T('imshow A4', t);
+  [m, g1, o, A, B, M, w].forEach((q) => q.delete());
+  const t0 = performance.now(); let n = 0; while (performance.now() - t0 < 300) { Math.sqrt(n++); } R['CPU (iter/300ms)'] = n;
+  return R;
 }
 
 const refreshHome = () => bus.refreshHome();
@@ -1329,4 +1361,5 @@ export function initScan() {
   bus.importScan = (files) => importFiles(files, false);
   bus.pickScanImages = () => { state.importInto = false; $('#file-input').click(); };
   bus.renderScanHome = renderScanHome;
+  bus.runBench = runBench;
 }

@@ -5,7 +5,7 @@
 Scanner di documenti e firma PDF, **offline** e senza server: tutto resta sul dispositivo.
 Si usa come PWA nel browser e come app Android (una WebView che contiene la stessa PWA).
 
-**Versione attuale: 1.0.6** · la versione appare in *Impostazioni* (nell'app Android anche il numero di build).
+**Versione attuale: 1.0.7** · la versione appare in *Impostazioni* (nell'app Android anche il numero di build).
 
 ## Funzioni
 - **Scansione:** fotocamera o foto dalla galleria, rilevamento automatico dei bordi (OpenCV, anche con luce scarsa o irregolare, con suggerimento torcia), correzione della prospettiva, filtri, esportazione in PDF, JPEG o PNG.
@@ -76,7 +76,7 @@ Alcuni hosting (AlterVista) bloccano l'FTP per Paese: autorizza gli Stati Uniti 
 Apri la cartella in Android Studio e usa *Build > Build APK(s)*, oppure da terminale `./gradlew assembleDebug`.
 Richiede Android 10 (API 29) o superiore.
 
-**Versione:** `versionName` viene dal tag (`v1.0.6` > `1.0.6`), `versionCode` dal numero di esecuzione del workflow. Senza tag vale `1.0.6`.
+**Versione:** `versionName` viene dal tag (`v1.0.6` > `1.0.6`), `versionCode` dal numero di esecuzione del workflow. Senza tag vale `1.0.7`.
 
 ### Release firmata
 1. Crea la chiave sul tuo computer: `bash tools/crea-chiave-release.sh` (serve `keytool`, incluso in Android Studio). Lo script ti guida e prepara i valori per i secret.

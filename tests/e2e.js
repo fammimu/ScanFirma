@@ -198,6 +198,16 @@ const makePdf = (p) => p.evaluate(async () => {
     await p.click('#modals [data-a=close]');
   });
 
+  await step('diagnostica: prova di velocita nelle impostazioni', async () => {
+    await p.click('[data-a=diag]');
+    await p.waitForSelector('#dgT');
+    await p.click('#modals [data-a=run]');
+    await p.waitForFunction(() => /Fatto|Errore/.test(document.querySelector('#dgN').textContent), null, { timeout: 60000 });
+    const txt = await p.textContent('#dgN'); ok(txt === 'Fatto.', 'prova: ' + txt);
+    const t = await p.textContent('#dgT'); ok(/raddrizza A4/.test(t) && /Motore OpenCV/.test(t), 'righe diagnostica');
+    await p.evaluate(() => document.querySelector('#modals .ov:last-child')._close());
+  });
+
   await step('backup: esporta, cancella tutto, importa', async () => {
     const [dl] = await Promise.all([p.waitForEvent('download'), p.click('[data-a=bkexp]')]);
     const file = path.join(require('os').tmpdir(), 'scanfirma-e2e-backup.json'); await dl.saveAs(file);
