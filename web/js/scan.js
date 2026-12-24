@@ -609,6 +609,18 @@ async function runBench() {
   x.fillStyle = g; x.fillRect(0, 0, W, H); x.fillStyle = '#222'; for (let i = 0; i < 200; i++) x.fillRect((i * 97) % W, (i * 53) % H, 40, 6);
   T('disegno 6 MP', t);
   t = performance.now(); const blob = await canvasToBlob(c, 'image/jpeg', 0.93); T('JPEG 6 MP', t);
+  // Varianti di codifica: quale e' veloce nella WebView?
+  const tryEnc = async (k, fn) => { const t1 = performance.now(); try { await fn(); T(k, t1); } catch (e) { R[k] = 'errore'; } };
+  const g2 = document.createElement('canvas'); g2.width = W; g2.height = H; g2.getContext('2d').drawImage(c, 0, 0);
+  await tryEnc('JPEG canvas normale', () => canvasToBlob(g2, 'image/jpeg', 0.93));
+  await tryEnc('JPEG toDataURL', () => c.toDataURL('image/jpeg', 0.93));
+  if (typeof OffscreenCanvas !== 'undefined') await tryEnc('JPEG OffscreenCanvas', async () => {
+    const oc2 = new OffscreenCanvas(W, H); oc2.getContext('2d').drawImage(c, 0, 0); await oc2.convertToBlob({ type: 'image/jpeg', quality: 0.93 });
+  });
+  const sm = rcanvas(); sm.width = 1500; sm.height = 1000; sm.getContext('2d', { willReadFrequently: true }).drawImage(c, 0, 0, 1500, 1000);
+  await tryEnc('JPEG 1,5 MP', () => canvasToBlob(sm, 'image/jpeg', 0.93));
+  await tryEnc('PNG 1,5 MP', () => canvasToBlob(sm, 'image/png'));
+  await tryEnc('WebP 1,5 MP', () => canvasToBlob(sm, 'image/webp', 0.9));
   t = performance.now(); const bmp = await createImageBitmap(blob); bmp.close && bmp.close(); T('decodifica JPEG', t);
   t = performance.now(); const m = cv.imread(c); T('imread', t);
   t = performance.now(); const g1 = new cv.Mat(); cv.cvtColor(m, g1, cv.COLOR_RGBA2GRAY); cv.GaussianBlur(g1, g1, new cv.Size(5, 5), 0); T('grigio+sfocatura', t);
