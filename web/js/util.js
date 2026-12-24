@@ -105,7 +105,7 @@ export function applyCamMode() {
 }
 
 /** Versione della PWA (nell'app Android si mostra invece quella dell'APK) */
-export const WEB_VERSION = '1.0.5';
+export const WEB_VERSION = '1.0.6';
 export function versionLabel() {
   try { if (nativeApp()) return 'Versione ' + window.AndroidBridge.appVersion(); } catch (_) { /* ignora */ }
   if (desktopApp()) return 'Versione desktop ' + (window.ScanfirmaDesktop.version || WEB_VERSION) + (window.ScanfirmaDesktop.portable ? ' portatile' : '');
@@ -163,3 +163,10 @@ export function openExternal(url) {
   const B = nativeApp();
   if (B && B.openUrl) B.openUrl(url); else window.open(url, '_blank', 'noopener');
 }
+
+/* ---------- qualita' delle scansioni: standard (veloce) o alta ---------- */
+const QUAL_KEY = 'sf-qual';
+export const qualPref = () => { try { return localStorage.getItem(QUAL_KEY) === 'high' ? 'high' : 'std'; } catch (_) { return 'std'; } };
+export function setQualPref(v) { try { localStorage.setItem(QUAL_KEY, v === 'high' ? 'high' : 'std'); } catch (_) { /* ignora */ } }
+/** lato massimo della foto originale conservata e della pagina raddrizzata */
+export const qualLimits = () => qualPref() === 'high' ? { src: 4000, out: 3508 } : { src: 3000, out: 2480 };

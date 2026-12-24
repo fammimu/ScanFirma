@@ -1,11 +1,13 @@
 import { buildPdf } from './pdfmaker.js';
-import { $, sleep, uid, toast, busy, show, nav, bus, nativeApp, nativeSend, sheet, camEnabled } from './util.js';
+import { $, sleep, uid, toast, busy, show, nav, bus, nativeApp, nativeSend, sheet, camEnabled, qualLimits, isBusy } from './util.js';
 
 /* ============================================================
    Utility
    ============================================================ */
-const MAX_SRC = 4000;      // lato massimo dell'immagine originale conservata
-const MAX_OUT = 3508;      // lato massimo della pagina raddrizzata (~A4 a 300 dpi)
+const maxSrc = () => qualLimits().src;   // lato massimo dell'immagine originale conservata
+const maxOut = () => qualLimits().out;   // lato massimo della pagina raddrizzata (alta: ~A4 a 300 dpi, standard: 200 dpi)
+const PREVIEW = 1200;                    // lato dell'anteprima usata durante le modifiche
+const PREVIEW_SRC = 1600;                // lato della sorgente ridotta da cui si calcola l'anteprima
 
 const canvasToBlob = (c, type = 'image/jpeg', q = 0.9) => new Promise((r) => c.toBlob(r, type, q));
 const fmtStamp = (t) => new Date(t).toLocaleString('it-IT', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' });
@@ -339,7 +341,7 @@ function estimateSkew(canvas, range = 12) {
 }
 
 // Carica un Blob in un canvas (rispetta l'orientamento EXIF e limita la dimensione)
-async function blobToCanvas(blob, maxSide = MAX_SRC) {
+async function blobToCanvas(blob, maxSide = maxSrc()) {
   let bmp;
   try { bmp = await createImageBitmap(blob, { imageOrientation: 'from-image' }); }
   catch { bmp = await createImageBitmap(blob); }
@@ -352,14 +354,14 @@ async function blobToCanvas(blob, maxSide = MAX_SRC) {
 }
 
 // Raddrizza la pagina secondo gli angoli (prospettiva) e applica la rotazione
-function warpPage(srcCanvas, corners, rotation, skew = 0) {
+function warpPage(srcCanvas, corners, rotation, skew = 0, limit = maxOut()) {
   const cv = window.cv;
   const W = srcCanvas.width, H = srcCanvas.height;
   const p = corners.map((c) => ({ x: c.x * W, y: c.y * H }));
   const d = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
   let ow = Math.max(d(p[0], p[1]), d(p[3], p[2]));
   let oh = Math.max(d(p[0], p[3]), d(p[1], p[2]));
-  const s = Math.min(1, MAX_OUT / Math.max(ow, oh));
+  const s = Math.min(1, limit / Math.max(ow, oh));
   ow = Math.max(8, Math.round(ow * s)); oh = Math.max(8, Math.round(oh * s));
 
   const src = cv.imread(srcCanvas);
@@ -483,6 +485,7 @@ function thumbCanvas(src, maxSide) {
    Stato
    ============================================================ */
 const state = {
+  smallCache: new Map(), prevCache: new Map(), thumbKey: '',
   doc: null,            // documento aperto
   pageIdx: 0,
   mode: 'single',
@@ -509,8 +512,28 @@ async function getSrc(page) {
   if (state.srcCache.size > 3) state.srcCache.delete(state.srcCache.keys().next().value);
   return c;
 }
+// Anteprima: sorgente ridotta e pagina raddrizzata piccola, per modifiche quasi istantanee
+async function getSrcSmall(page) {
+  const hit = state.smallCache.get(page.id);
+  if (hit) return hit;
+  const c = await blobToCanvas(page.original, PREVIEW_SRC);
+  state.smallCache.set(page.id, c);
+  if (state.smallCache.size > 4) state.smallCache.delete(state.smallCache.keys().next().value);
+  return c;
+}
+const warpKey = (page) => JSON.stringify([page.corners, page.rotation, page.skew || 0]);
+async function getWarpPreview(page) {
+  const key = warpKey(page);
+  const hit = state.prevCache.get(page.id);
+  if (hit && hit.key === key) return hit.canvas;
+  const src = await getSrcSmall(page);
+  const canvas = warpPage(src, page.corners, page.rotation, page.skew || 0, PREVIEW);
+  state.prevCache.set(page.id, { key, canvas });
+  if (state.prevCache.size > 4) state.prevCache.delete(state.prevCache.keys().next().value);
+  return canvas;
+}
 async function getWarp(page) {
-  const key = JSON.stringify([page.corners, page.rotation, page.skew || 0]);
+  const key = warpKey(page);
   const hit = state.warpCache.get(page.id);
   if (hit && hit.key === key) return hit.canvas;
   const src = await getSrc(page);
@@ -522,12 +545,13 @@ async function getWarp(page) {
 // Genera (o rigenera) l'immagine finale della pagina
 async function renderPage(page) {
   await whenCv();
+  const rev = page.rev || 0;
   const warped = await getWarp(page);
   const out = applyFilter(warped, page.filter, page.bright || 0, page.contrast || 0);
   page.processed = await canvasToBlob(out, 'image/jpeg', 0.92);
   page.thumb = await canvasToBlob(thumbCanvas(out, 360), 'image/jpeg', 0.8);
   page.w = out.width; page.h = out.height;
-  page.dirty = false;
+  page.dirty = (page.rev || 0) !== rev;      // se nel frattempo e' stata modificata resta da rielaborare
   return out;
 }
 
@@ -539,7 +563,8 @@ function saveDocSoon() {
 async function saveDoc() {
   const d = state.doc; if (!d) return;
   d.updated = Date.now();
-  const clean = { ...d, pages: d.pages.map(({ dirty, ...p }) => p) };
+  // una pagina da rielaborare non salva il JPEG vecchio: alla riapertura verra' rifatto dai parametri
+  const clean = { ...d, pages: d.pages.map(({ dirty, rev, ...p }) => (dirty ? { ...p, processed: null } : p)) };
   try { await db.put(clean); } catch (e) { console.error(e); toast('Errore di salvataggio'); }
 }
 
@@ -598,7 +623,7 @@ function openDoc(d) {
   state.doc = d;
   d.pages.forEach((p) => { p.dirty = !p.processed; });
   state.pageIdx = 0;
-  state.srcCache.clear(); state.warpCache.clear();
+  state.srcCache.clear(); state.warpCache.clear(); state.smallCache.clear(); state.prevCache.clear(); state.thumbKey = '';
   showDoc();
 }
 
@@ -608,7 +633,7 @@ function openDoc(d) {
 let liveTimer = null, stableSince = 0, lastQuad = null, shooting = false;
 
 async function startCamera(forDoc) {
-  if (!forDoc) { state.doc = newDoc(); state.pageIdx = 0; state.srcCache.clear(); state.warpCache.clear(); }
+  if (!forDoc) { state.doc = newDoc(); state.pageIdx = 0; state.srcCache.clear(); state.warpCache.clear(); state.smallCache.clear(); state.prevCache.clear(); state.thumbKey = ''; }
   state.camStartCount = state.doc.pages.length;
   updateCamCounter();
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.isSecureContext) {
@@ -892,6 +917,7 @@ async function showDoc() {
   await refreshPage();
   renderStrip();
   saveDocSoon();
+  if (d.pages.some((p) => p.dirty || !p.processed)) scheduleFull(2000);
 }
 
 async function refreshPage() {
@@ -906,17 +932,23 @@ async function refreshPage() {
   $('#adj-contrast').value = page.contrast || 0;
   document.querySelectorAll('.filter').forEach((f) => f.classList.toggle('on', f.dataset.id === page.filter));
   const img = $('#page-img');
+  img.style.filter = '';
   if (page.processed && !page.dirty) {
     img.src = objUrl(page.processed);
   } else {
+    // modifica in corso: si mostra subito l'anteprima ridotta; l'immagine a piena risoluzione si prepara a riposo
+    page.rev = (page.rev || 0) + 1;
     $('#page-busy').hidden = false;
     if (page.thumb) img.src = objUrl(page.thumb);
     try {
-      await renderPage(page);
+      await whenCv();
+      const out = applyFilter(await getWarpPreview(page), page.filter, page.bright || 0, page.contrast || 0);
       if (token !== renderToken) return;
-      img.src = objUrl(page.processed);
+      img.src = objUrl(await canvasToBlob(out, 'image/jpeg', 0.85));
+      page.thumb = await canvasToBlob(thumbCanvas(out, 360), 'image/jpeg', 0.8);
+      if (token !== renderToken) return;
       renderStrip();
-      saveDocSoon();
+      scheduleFull();
     } catch (e) { console.error(e); toast('Errore di elaborazione'); }
     finally { if (token === renderToken) $('#page-busy').hidden = true; }
   }
@@ -942,9 +974,12 @@ function buildFilterBar() {
 
 // Anteprime dei filtri calcolate su una versione ridotta della pagina
 async function updateFilterThumbs(page, token) {
+  const key = page.id + warpKey(page);
+  if (state.thumbKey === key) return;          // la pagina raddrizzata non e' cambiata: le miniature dei filtri restano valide
   await whenCv();
-  const warped = await getWarp(page);
+  const warped = await getWarpPreview(page);
   if (token !== renderToken) return;
+  state.thumbKey = '';
   const small = thumbCanvas(warped, 240);
   for (const b of document.querySelectorAll('.filter')) {
     if (token !== renderToken) return;
@@ -955,6 +990,21 @@ async function updateFilterThumbs(page, token) {
     x.clearRect(0, 0, c.width, c.height);
     x.drawImage(out, (c.width - out.width * s) / 2, (c.height - out.height * s) / 2, out.width * s, out.height * s);
   }
+  if (token === renderToken) state.thumbKey = key;
+}
+
+// Elaborazione a piena risoluzione in background, quando non si sta modificando
+let fullTimer = null;
+function scheduleFull(delay = 1200) { clearTimeout(fullTimer); fullTimer = setTimeout(fullStep, delay); }
+async function fullStep() {
+  const d = state.doc; if (!d) return;
+  if (nav.view !== 'doc') return;               // si riprende quando si riapre il documento
+  if (isBusy()) return scheduleFull(1500);
+  const cur = d.pages[state.pageIdx];
+  const p = (cur && (cur.dirty || !cur.processed)) ? cur : d.pages.find((x) => x.dirty || !x.processed);
+  if (!p) return;
+  try { await renderPage(p); } catch (e) { console.error(e); return; }
+  if (state.doc === d) { saveDocSoon(); renderStrip(); scheduleFull(300); }
 }
 
 function renderStrip() {
@@ -1001,7 +1051,7 @@ async function exportDoc(action) {
       const items = [];
       for (let i = 0; i < pages.length; i++) {
         busy(true, `Creazione PDF ${i + 1}/${pages.length}`);
-        const c = await blobToCanvas(pages[i].processed, MAX_OUT);
+        const c = await blobToCanvas(pages[i].processed, maxOut());
         const jpeg = new Uint8Array(await (await canvasToBlob(c, 'image/jpeg', q)).arrayBuffer());
         items.push({ jpeg, width: c.width, height: c.height });
       }
@@ -1012,7 +1062,7 @@ async function exportDoc(action) {
       const ext = fmt === 'png' ? 'png' : 'jpg';
       for (let i = 0; i < pages.length; i++) {
         busy(true, `Immagine ${i + 1}/${pages.length}`);
-        const c = await blobToCanvas(pages[i].processed, MAX_OUT);
+        const c = await blobToCanvas(pages[i].processed, maxOut());
         const blob = await canvasToBlob(c, type, q);
         const suffix = pages.length > 1 ? `_${String(i + 1).padStart(2, '0')}` : '';
         files.push(new File([blob], `${base}${suffix}.${ext}`, { type }));
@@ -1083,7 +1133,7 @@ async function downloadFiles(files) {
 async function importFiles(fileList, intoCurrent) {
   const files = [...fileList].filter((f) => f.type.startsWith('image/') || /\.(jpe?g|png|webp|heic)$/i.test(f.name));
   if (!files.length) return;
-  if (!intoCurrent || !state.doc) { state.doc = newDoc(); state.pageIdx = 0; state.srcCache.clear(); state.warpCache.clear(); }
+  if (!intoCurrent || !state.doc) { state.doc = newDoc(); state.pageIdx = 0; state.srcCache.clear(); state.warpCache.clear(); state.smallCache.clear(); state.prevCache.clear(); state.thumbKey = ''; }
   const first = state.doc.pages.length;
   try {
     for (let i = 0; i < files.length; i++) {
@@ -1164,7 +1214,10 @@ function bind() {
   const onAdj = () => {
     const p = state.doc.pages[state.pageIdx];
     p.bright = +$('#adj-bright').value; p.contrast = +$('#adj-contrast').value; p.dirty = true;
-    clearTimeout(adjT); adjT = setTimeout(refreshPage, 220);
+    // feedback immediato con i filtri del browser (contrasto intorno al grigio medio, luminosita' ~ a meta' scala);
+    // l'anteprima elaborata vera arriva subito dopo
+    $('#page-img').style.filter = `contrast(${(1 + p.contrast / 100).toFixed(3)}) brightness(${(1 + 2 * p.bright / 255).toFixed(3)})`;
+    clearTimeout(adjT); adjT = setTimeout(refreshPage, 150);
   };
   $('#adj-bright').oninput = onAdj; $('#adj-contrast').oninput = onAdj;
   const setSkew = (v) => {
@@ -1179,7 +1232,7 @@ function bind() {
     busy(true, 'Analisi inclinazione');
     try {
       await whenCv(); await sleep(30);
-      const cur = await getWarp(p);                  // la stima e' sul risultato attuale: si somma a quanto gia' impostato
+      const cur = await getWarpPreview(p);           // la stima e' sul risultato attuale: si somma a quanto gia' impostato
       const extra = estimateSkew(cur);
       busy(false);
       if (!extra) { toast('La pagina sembra già dritta'); return; }
@@ -1223,7 +1276,7 @@ function bind() {
       try {
         for (const p of d.pages) {
           await sleep(10);
-          const extra = estimateSkew(await getWarp(p));
+          const extra = estimateSkew(await getWarpPreview(p));
           if (extra) { p.skew = Math.max(-15, Math.min(15, (p.skew || 0) + extra)); p.dirty = true; k++; }
         }
       } catch (err) { console.error(err); }

@@ -1,4 +1,4 @@
-import { $, uid, clamp, esc, fmtDate, fmtTime, fmtWhen, toast, busy, isBusy, show, nav, sheet, ask, confirmBox, downloadBlob, nativeApp, nativeSend, versionLabel, checkUpdate, openExternal, camEnabled, camPref, setCamPref, bus } from './util.js';
+import { $, uid, clamp, esc, fmtDate, fmtTime, fmtWhen, toast, busy, isBusy, show, nav, sheet, ask, confirmBox, downloadBlob, nativeApp, nativeSend, versionLabel, checkUpdate, openExternal, camEnabled, camPref, setCamPref, qualPref, setQualPref, bus } from './util.js';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdf.worker.min.js', import.meta.url).href;
 
@@ -1043,6 +1043,7 @@ function settingsSheet(){
     <label class="ck"><input type="checkbox" id="sStamp" ${S.stamp?'checked':''}> Aggiungi data e ora sotto ogni firma</label>
     <div class="list"><button data-a="snips">${ICON.note}Testi salvati (${(S.snippets||[]).length})</button>
     <button data-a="sigimg">${ICON.img}Aggiungi firma da immagine (PNG)</button>
+    <button data-a="qual">${ICON.dl}Qualità scansioni: ${qualPref()==='high'?'alta (più lenta)':'standard (veloce)'}</button>
     <button data-a="cam">${ICON.cam}Fotocamera: ${camEnabled()?'attiva':'disattivata'} (tocca per ${camEnabled()?'disattivarla':'attivarla'})</button>
     ${nativeApp()?`<button data-a="upd">${ICON.dl}Controlla aggiornamenti</button>`:''}
     <button data-a="bkexp">${ICON.dl}Esporta backup (firme e testi)</button>
@@ -1056,6 +1057,7 @@ function settingsSheet(){
   s.el.onclick = async e=>{
     const a = e.target.closest('[data-a]')?.dataset.a; if (!a) return;
     if (a==='snips'){ snippetsSheet(null); return; }
+    if (a==='qual'){ setQualPref(qualPref()==='high'?'std':'high'); toast('Vale per le nuove scansioni'); s.el.parentNode.remove(); settingsSheet(); return; }
     if (a==='cam'){ setCamPref(camEnabled()?'off':'on'); s.el.parentNode.remove(); settingsSheet(); return; }
     if (a==='upd'){ await updateFlow(true); return; }
     if (a==='bkexp'){ await exportBackup(); return; }

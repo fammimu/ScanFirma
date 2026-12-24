@@ -118,6 +118,19 @@ const makePdf = (p) => p.evaluate(async () => {
     await p.waitForFunction(() => document.querySelector('#page-busy').hidden, null, { timeout: 60000 });
   });
 
+  await step('modifiche veloci: anteprima subito, piena risoluzione in background', async () => {
+    const dbPages = () => p.evaluate(() => new Promise((r) => { const q = indexedDB.open('scanfirma-scans'); q.onsuccess = () => { const st = q.result.objectStoreNames[0]; const g = q.result.transaction(st).objectStore(st).getAll(); g.onsuccess = () => r(g.result.map((d) => d.pages.map((x) => ({ processed: !!x.processed, bright: x.bright })))); }; }));
+    await p.$eval('#adj-bright', (e) => { e.value = 40; e.dispatchEvent(new Event('input', { bubbles: true })); });
+    ok((await p.$eval('#page-img', (e) => e.style.filter)).includes('brightness'), 'nessun feedback immediato');
+    await p.waitForFunction(() => document.querySelector('#page-busy').hidden, null, { timeout: 15000 });
+    await p.waitForFunction(async () => {
+      const r = await new Promise((res) => { const q = indexedDB.open('scanfirma-scans'); q.onsuccess = () => { const st = q.result.objectStoreNames[0]; const g = q.result.transaction(st).objectStore(st).getAll(); g.onsuccess = () => res(g.result); }; });
+      return r.length && r[0].pages.every((x) => x.processed && x.bright === 40);
+    }, null, { timeout: 20000, polling: 500 });
+    await p.$eval('#adj-bright', (e) => { e.value = 0; e.dispatchEvent(new Event('input', { bubbles: true })); });
+    await p.waitForFunction(() => document.querySelector('#page-busy').hidden, null, { timeout: 15000 }); await wait(p, 400);
+  });
+
   await step('firma: testo + firma disegnata, PDF valido', async () => {
     await p.click('#t-sign'); await p.waitForSelector('#view-editor.active', { timeout: 60000 }); await wait(p, 1200);
     const box = await p.locator('#pagesIn .pw .layer').first().boundingBox();
