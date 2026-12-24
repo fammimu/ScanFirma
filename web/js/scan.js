@@ -346,9 +346,9 @@ async function blobToCanvas(blob, maxSide = maxSrc()) {
   try { bmp = await createImageBitmap(blob, { imageOrientation: 'from-image' }); }
   catch { bmp = await createImageBitmap(blob); }
   const s = Math.min(1, maxSide / Math.max(bmp.width, bmp.height));
-  const c = document.createElement('canvas');
+  const c = rcanvas();
   c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s);
-  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+  c.getContext('2d', { willReadFrequently: true }).drawImage(bmp, 0, 0, c.width, c.height);
   bmp.close && bmp.close();
   return c;
 }
@@ -382,9 +382,9 @@ function warpPage(srcCanvas, corners, rotation, skew = 0, limit = maxOut()) {
     const rot = new cv.Mat();
     cv.rotate(out, rot, r === 90 ? cv.ROTATE_90_CLOCKWISE : r === 180 ? cv.ROTATE_180 : cv.ROTATE_90_COUNTERCLOCKWISE);
     out.delete();
-    const c = document.createElement('canvas'); cv.imshow(c, rot); rot.delete(); return c;
+    const c = rcanvas(); cv.imshow(c, rot); rot.delete(); return c;
   }
-  const c = document.createElement('canvas'); cv.imshow(c, out); out.delete(); return c;
+  const c = rcanvas(); cv.imshow(c, out); out.delete(); return c;
 }
 
 // Stima lo sfondo (carta + ombre) e lo divide via: pagina bianca uniforme, inchiostro preservato
@@ -466,17 +466,20 @@ function applyFilter(srcCanvas, filter, bright = 0, contrast = 0) {
     const a = 1 + contrast / 100;
     out.convertTo(out, -1, a, bright + 128 * (1 - a));
   }
-  const c = document.createElement('canvas');
+  const c = rcanvas();
   cv.imshow(c, out);
   out.delete();
   return c;
 }
 
+// Canvas su CPU (willReadFrequently): evita le letture lente dalla GPU in WebView
+function rcanvas() { const c = document.createElement('canvas'); c.getContext('2d', { willReadFrequently: true }); return c; }
+
 function thumbCanvas(src, maxSide) {
   const s = Math.min(1, maxSide / Math.max(src.width, src.height));
-  const c = document.createElement('canvas');
+  const c = rcanvas();
   c.width = Math.max(1, Math.round(src.width * s)); c.height = Math.max(1, Math.round(src.height * s));
-  const x = c.getContext('2d'); x.imageSmoothingQuality = 'high';
+  const x = c.getContext('2d', { willReadFrequently: true }); x.imageSmoothingQuality = 'high';
   x.drawImage(src, 0, 0, c.width, c.height);
   return c;
 }
@@ -750,7 +753,7 @@ async function grabFrame() {
   }
   const v = $('#video'), c = $('#grab');
   c.width = v.videoWidth; c.height = v.videoHeight;
-  c.getContext('2d').drawImage(v, 0, 0);
+  c.getContext('2d', { willReadFrequently: true }).drawImage(v, 0, 0);
   return canvasToBlob(c, 'image/jpeg', 0.95);
 }
 
