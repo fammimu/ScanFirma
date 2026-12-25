@@ -140,6 +140,7 @@ const makePdf = (p) => p.evaluate(async () => {
     await p.waitForSelector('#askIn'); await p.fill('#askIn', 'Mario Rossi'); await p.click('#modals [data-a=ok]');
     await p.waitForSelector('.it.tx');
     await p.mouse.click(box.x + box.width * .45, box.y + box.height * .8);
+    await p.evaluate(() => { Element.prototype.requestFullscreen = () => new Promise(() => {}); });   // come Electron: nessuna risposta
     await p.waitForSelector('#modals .ov'); await p.click('#modals [data-t=sign]'); await p.waitForSelector('.padfs');
     const pad = await p.locator('#pad').boundingBox();
     await p.mouse.move(pad.x + 40, pad.y + pad.height * .6); await p.mouse.down();

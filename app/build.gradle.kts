@@ -14,7 +14,7 @@ android {
         // In CI: versionName dal tag (v1.2.3), versionCode dal numero di esecuzione
         val tag = System.getenv("GITHUB_REF_NAME") ?: ""
         versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
-        versionName = if (Regex("^v\\d+\\.\\d+\\.\\d+$").matches(tag)) tag.removePrefix("v") else "1.0.10"
+        versionName = if (Regex("^v\\d+\\.\\d+\\.\\d+$").matches(tag)) tag.removePrefix("v") else "1.0.11"
     }
 
     // Firma release: variabili d'ambiente impostate dal workflow (secrets). Senza, l'APK release resta non firmato.

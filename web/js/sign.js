@@ -1,4 +1,4 @@
-import { $, uid, clamp, esc, fmtDate, fmtTime, fmtWhen, toast, busy, isBusy, show, nav, sheet, ask, confirmBox, downloadBlob, nativeApp, nativeSend, versionLabel, checkUpdate, openExternal, camEnabled, camPref, cardGestures, fmtSize, fmtFull, canvasToBlob, diag, desktopApp, setCamPref, qualPref, setQualPref, bus } from './util.js';
+import { $, uid, clamp, esc, fmtDate, fmtTime, fmtWhen, toast, busy, isBusy, show, nav, sheet, ask, confirmBox, downloadBlob, nativeApp, nativeSend, versionLabel, checkUpdate, openExternal, camEnabled, camPref, isDesktop, cardGestures, fmtSize, fmtFull, canvasToBlob, diag, desktopApp, setCamPref, qualPref, setQualPref, bus } from './util.js';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdf.worker.min.js', import.meta.url).href;
 
@@ -713,6 +713,7 @@ $('#edTitle').onclick = async ()=>{ const t=await ask('Rinomina documento', D.ti
 async function enterLandscape(){
   const st = {fs:false, locked:false, native:false};
   if (nativeApp()){ try{ window.AndroidBridge.setLandscape(true); st.native = true; }catch(_){} return st; }
+  if (isDesktop()) return st;   // al computer non serve, e in Electron la richiesta di schermo intero non riceve mai risposta
   try{
     if (!document.fullscreenElement && document.documentElement.requestFullscreen){
       await document.documentElement.requestFullscreen({navigationUI:'hide'}); st.fs = true;
@@ -764,8 +765,8 @@ function sigPad(kind){
     const finish = async (v) => {
       if (done) return; done = true;
       ro.disconnect(); ov.remove();
-      leaveLandscape(await land);
-      res(v);
+      res(v);                      // la firma non deve dipendere dallo schermo intero
+      land.then(leaveLandscape);
     };
     ov._close = () => finish(null);
     ov.classList.add('ov-pad');
