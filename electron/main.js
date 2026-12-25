@@ -1,5 +1,5 @@
 /* Scanfirma desktop (Windows): la PWA dentro una finestra Electron.
- * I dati (firme, testi, documenti) stanno in "Archivio Scanfirma", accanto all'.exe portatile. */
+ * I dati (firme, testi, documenti) stanno in "ScanfirmaData", accanto all'.exe portatile. */
 const { app, BrowserWindow, protocol, net, shell, session, dialog, Menu } = require('electron');
 const path = require('path');
 const fs = require('fs');
@@ -7,7 +7,7 @@ const { pathToFileURL } = require('url');
 
 // --- cartella dati accanto all'exe (se non scrivibile, si ripiega sul profilo dell'utente) ---
 const exeDir = process.env.PORTABLE_EXECUTABLE_DIR || path.dirname(process.execPath);
-const DATA_NAME = 'Archivio Scanfirma', OLD_NAME = 'Scanfirma-dati';
+const DATA_NAME = 'ScanfirmaData', OLD_NAME = 'Scanfirma-dati';
 let dataDir = path.join(exeDir, DATA_NAME), portable = true, fallbackNote = '';
 // dati delle versioni precedenti: la cartella viene rinominata (se non si riesce, si continua a usare quella vecchia)
 const oldDir = path.join(exeDir, OLD_NAME);

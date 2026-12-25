@@ -27,7 +27,7 @@ Sul computer la **fotocamera e' disattivata di default**: si importano immagini 
 ### EXE portatile per Windows
 In alternativa alla PWA c'e' un unico `.exe` portatile (Electron, circa 90 MB), senza installazione e utilizzabile offline.
 Si scarica da *Actions > Windows EXE portatile* (artifact `scanfirma-windows-portatile`) o dalla release di un tag `v*.*.*`.
-**Firme, testi salvati e documenti restano nella cartella `Archivio Scanfirma` accanto all'`.exe`** (le cartelle `Scanfirma-dati` delle versioni precedenti vengono rinominate da sole): copia insieme file e cartella (ad esempio su una chiavetta) per portarli con te.
+**Firme, testi salvati e documenti restano nella cartella `ScanfirmaData` accanto all'`.exe`** (le cartelle `Scanfirma-dati` delle versioni precedenti vengono rinominate da sole): copia insieme file e cartella (ad esempio su una chiavetta) per portarli con te.
 Se la cartella non e' scrivibile (ad esempio una chiavetta protetta) i dati vanno in `%APPDATA%\Scanfirma` e l'app lo segnala.
 L'`.exe` non e' firmato digitalmente: al primo avvio Windows SmartScreen mostra "Windows ha protetto il PC": *Ulteriori informazioni > Esegui comunque*.
 L'aggiornamento e' manuale: sostituisci l'`.exe` con quello nuovo e tieni la cartella dei dati.

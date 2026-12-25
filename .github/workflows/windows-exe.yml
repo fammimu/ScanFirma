@@ -1,7 +1,7 @@
 name: Windows EXE portatile
 
 # Compila Scanfirma per Windows (Electron, file unico portatile). I dati (firme, testi, documenti)
-# restano nella cartella "Archivio Scanfirma" accanto all'.exe.
+# restano nella cartella "ScanfirmaData" accanto all'.exe.
 on:
   push:
     tags: ['v*.*.*']
