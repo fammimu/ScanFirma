@@ -48,7 +48,7 @@ Si puo' cambiare da *Impostazioni > Fotocamera* (anche al contrario, per disatti
 | Workflow | Quando | Cosa fa |
 |---|---|---|
 | `tests.yml` | push e pull request su `web/` o `tests/` | controlla la sintassi e lancia i test end-to-end |
-| `android-debug.yml` | push | compila l'APK di debug (artifact `app-debug`), firmato con una chiave fissa del repository |
+| `android-debug.yml` | push | compila l'APK di debug (`ScanFirma_[versione]_debug.apk`), firmato con una chiave fissa del repository |
 | `android-release.yml` | tag `v*.*.*` o avvio manuale | compila l'APK firmato con la tua chiave e lo allega alla release |
 | `deploy-ftp.yml` | push su `main` che modifica `web/` | carica la PWA sul tuo hosting via FTP |
 | `windows-exe.yml` | tag `v*.*.*` o avvio manuale | compila l'`.exe` portatile per Windows (e lo allega alla release) |

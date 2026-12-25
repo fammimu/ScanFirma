@@ -54,10 +54,19 @@ jobs:
         if: always()
         run: rm -f app/keystore/release.jks
 
+      - name: Rinomina APK
+        id: apk
+        run: |
+          cd app/build/outputs/apk/release
+          VER=$(jq -r '.elements[0].versionName' output-metadata.json)
+          NAME="ScanFirma_${VER%-debug}"
+          mv "$(jq -r '.elements[0].outputFile' output-metadata.json)" "$NAME.apk"
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+
       - name: Upload APK artifact
         uses: actions/upload-artifact@v7
         with:
-          name: app-release-apk
+          name: ${{ steps.apk.outputs.name }}
           path: app/build/outputs/apk/release/*.apk
 
       - name: Publish GitHub Release

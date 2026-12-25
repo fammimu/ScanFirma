@@ -28,9 +28,17 @@ jobs:
       - name: Build Debug APK
         run: ./gradlew assembleDebug
 
+      - name: Rinomina APK
+        id: apk
+        run: |
+          cd app/build/outputs/apk/debug
+          VER=$(jq -r '.elements[0].versionName' output-metadata.json)
+          NAME="ScanFirma_${VER%-debug}_debug"
+          mv "$(jq -r '.elements[0].outputFile' output-metadata.json)" "$NAME.apk"
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+
       - name: Upload Debug APK
         uses: actions/upload-artifact@v7
         with:
-          name: app-debug
+          name: ${{ steps.apk.outputs.name }}
           path: app/build/outputs/apk/debug/*.apk
-          
