@@ -29,16 +29,15 @@ jobs:
           java-version: '17'
           cache: 'gradle'
 
-   - name: Decode release keystore
-     env:
-       KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-       KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-       KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-     run: |
-       mkdir -p app/keystore
-       printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > app/keystore/release.jks
-       keytool -list -keystore app/keystore/release.jks -alias "$KEY_ALIAS" -storepass "$KEYSTORE_PASSWORD"
-
+      - name: Decode release keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          mkdir -p app/keystore
+          printf "%s" "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > app/keystore/release.jks
+          keytool -list -keystore app/keystore/release.jks -alias "$KEY_ALIAS" -storepass:env KEYSTORE_PASSWORD
 
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
