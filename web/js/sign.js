@@ -42,6 +42,8 @@ const ICON = {
   v:'<svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M7 12.5l3.5 3.5L17 8.5"/></svg>',
   pen:'<svg viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>',
   copy:'<svg viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></svg>',
+  lock:'<svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>',
+  unlock:'<svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 7.5-2"/></svg>',
   trash:'<svg viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M6 6l1 15h10l1-15"/></svg>',
   clock:'<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
   file:'<svg viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/></svg>',
@@ -72,17 +74,21 @@ export async function renderSignHome(){
        <p><b>Devi firmare un documento?</b><br>Tocca <b>Importa</b> per scegliere un PDF o una foto, oppure scansiona un foglio e premi <b>Firma</b>. Poi tocca dove vuoi firmare e scarica il PDF.</p></div>`;
     return;
   }
-  box.innerHTML = docs.map(d=>`<div class="doc" data-id="${d.id}">
+  box.innerHTML = docs.map(d=>`<div class="doc${d.locked?' locked':''}" data-id="${d.id}">
     <img src="${d.thumb||''}" alt="">
-    <div class="i"><div class="t">${esc(d.title)}</div><div class="d">${d.pages.length} ${d.pages.length===1?'pagina':'pagine'} &middot; ${fmtWhen(d.updated)}</div>
+    <div class="i"><div class="t">${d.locked?'<svg class="lockmark" aria-label="Protetto"><use href="#i-lock"/></svg>':''}${esc(d.title)}</div><div class="d">${d.pages.length} ${d.pages.length===1?'pagina':'pagine'} &middot; ${fmtWhen(d.updated)}</div>
     <span class="chip ${d.status==='done'?'done':''}">${d.status==='done'?'Completato':'Bozza'}</span></div>
     <button class="ib" data-m="1" aria-label="Opzioni">${ICON.more}</button>
     <span class="selmark"><svg><use href="#i-check"/></svg></span><span class="swh">${ICON.copy}Duplica</span></div>`).join('');
   [...SEL].forEach(id=>{ if (!docs.some(d=>d.id===id)) SEL.delete(id); });
   updSel();
 }
+// protezione contro cancellazione e modifiche (non cambia la data di ultima modifica)
+async function setLocked(d, on){
+  d.locked = on; d.events.push({t:Date.now(), m:(on?'Protetto':'Protezione rimossa')+' da '+who()}); await DB.put(d);
+}
 function makeCopy(d, title){
-  return {...d, id:uid(), title, created:Date.now(), updated:Date.now(), status:'draft', out:null,
+  return {...d, id:uid(), locked:false, title, created:Date.now(), updated:Date.now(), status:'draft', out:null,
     items: JSON.parse(JSON.stringify(d.items)), events:[{t:Date.now(), m:'Creato come copia di "'+d.title+'" da '+who()}]};
 }
 async function duplicateDoc(d){
@@ -106,6 +112,8 @@ function updSel(){
   $('#tab-sign').classList.toggle('sel-mode', on);
   selBar.querySelector('.cnt').textContent = SEL.size + (SEL.size===1 ? ' selezionato' : ' selezionati');
   document.querySelectorAll('#docList .doc').forEach(c=>c.classList.toggle('sel', SEL.has(c.dataset.id)));
+  const allLocked = on && [...SEL].every(id=>[...document.querySelectorAll('#docList .doc')].some(c=>c.dataset.id===id && c.classList.contains('locked')));
+  selBar.querySelector('[data-s=lock] span').textContent = allLocked ? 'Sblocca' : 'Proteggi';
 }
 function clearSel(){ SEL.clear(); updSel(); }
 function toggleSel(id){ SEL.has(id) ? SEL.delete(id) : SEL.add(id); updSel(); }
@@ -118,9 +126,18 @@ selBar.addEventListener('click', async e=>{
     for (const id of ids){ const d = all.find(x=>x.id===id); if (d) await DB.put(makeCopy(d, autoCopyName(d.title, taken))); }
     clearSel(); refreshHome(); toast(ids.length===1 ? 'Copia creata' : ids.length+' copie create');
   }
+  if (a==='lock'){
+    const docs = (await DB.all()).filter(d=>SEL.has(d.id)), on = !docs.every(d=>d.locked);
+    for (const d of docs) if (!!d.locked !== on) await setLocked(d, on);
+    clearSel(); refreshHome(); toast(on ? (docs.length===1?'Documento protetto':docs.length+' documenti protetti') : 'Protezione rimossa');
+  }
   if (a==='del'){
+    const locked = new Set((await DB.all()).filter(d=>d.locked).map(d=>d.id)), skipped = ids.filter(id=>locked.has(id)).length;
+    for (let i=ids.length-1;i>=0;i--) if (locked.has(ids[i])) ids.splice(i,1);
+    if (!ids.length) return toast('I documenti protetti non si possono eliminare', 3000);
     const msg = ids.length===1 ? 'Il documento selezionato verrà rimosso da questo dispositivo.' : 'I '+ids.length+' documenti selezionati verranno rimossi da questo dispositivo.';
-    if (await confirmBox(ids.length===1 ? 'Eliminare il documento?' : 'Eliminare '+ids.length+' documenti?', msg, 'Elimina', true)){
+    const note = skipped ? ' I documenti protetti ('+skipped+') non verranno eliminati.' : '';
+    if (await confirmBox(ids.length===1 ? 'Eliminare il documento?' : 'Eliminare '+ids.length+' documenti?', msg+note, 'Elimina', true)){
       for (const id of ids) await DB.del(id);
       clearSel(); refreshHome();
     }
@@ -156,6 +173,7 @@ function showDetails(d){
     ${row('Dimensione', fmtSize(size))}
     ${d.status==='done' && d.out ? row('PDF firmato', outName(d)+' · '+fmtSize(d.out.byteLength ?? d.out.size)) : ''}
     ${row('Pagine', String(d.pages.length))}
+    ${row('Protetto', d.locked?'Sì':'No')}
     ${row('Creato', fmtFull(d.created))}
     ${row('Ultima modifica', fmtFull(d.updated))}</table>
     <div class="acts"><button class="btn pri" data-a="ok">Chiudi</button></div>`);
@@ -164,12 +182,13 @@ function showDetails(d){
 async function docMenu(id){
   const d = await DB.get(id);
   const s = sheet(`<h2>${esc(d.title)}</h2><div class="list">
-    <button data-a="ren">${ICON.pen}Rinomina</button>
+    ${d.locked?'':`<button data-a="ren">${ICON.pen}Rinomina</button>`}
     <button data-a="dup">${ICON.copy}Duplica (usa come modello)</button>
     ${d.status==='done'?`<button data-a="dl">${ICON.dl}Scarica PDF firmato</button><button data-a="shr">${ICON.share}Condividi PDF firmato</button>`:''}
     <button data-a="info">${ICON.note}Dettagli</button>
     <button data-a="hist">${ICON.clock}Cronologia</button>
-    <button data-a="del" class="red">${ICON.trash}Elimina</button></div>`);
+    <button data-a="lock">${d.locked?ICON.unlock+'Rimuovi protezione':ICON.lock+'Proteggi'}</button>
+    ${d.locked?'':`<button data-a="del" class="red">${ICON.trash}Elimina</button>`}</div>`);
   s.el.onclick = async e=>{
     const a = e.target.closest('[data-a]')?.dataset.a; if (!a) return;
     s.el.parentNode.remove();
@@ -178,6 +197,7 @@ async function docMenu(id){
     if (a==='dl'){ downloadBlob(new Blob([d.out],{type:'application/pdf'}), outName(d)); }
     if (a==='shr') await shareOut(d);
     if (a==='info') showDetails(d);
+    if (a==='lock'){ await setLocked(d, !d.locked); refreshHome(); toast(d.locked?'Documento protetto':'Protezione rimossa'); }
     if (a==='hist') showHistory(d);
     if (a==='del'){ if (await confirmBox('Eliminare il documento?', 'Il documento "'+esc(d.title)+'" verrà rimosso da questo dispositivo.', 'Elimina', true)){ await DB.del(id); refreshHome(); } }
   };
@@ -290,6 +310,7 @@ async function openDoc(id){
     PJS = await loadPdfjs(new Uint8Array(D.pdf), D.pw||undefined);
     $('#edTitle').textContent = D.title;
     show('editor');
+    applyLock();
     buildPages();
     $('#pages').scrollTop = 0;
     const tip = $('#tip'); tip.style.opacity = 1; setTimeout(()=>tip.style.opacity=0, 3500);
@@ -297,6 +318,11 @@ async function openDoc(id){
   }catch(e){ console.error(e); toast('Impossibile aprire il documento'); }
   busy(false);
 }
+function applyLock(){
+  const on = !!(D && D.locked);
+  $('#view-editor').classList.toggle('locked', on); $('#ed-lock').hidden = !on;
+}
+$('#ed-unlock').onclick = async ()=>{ if (!D) return; await setLocked(D, false); applyLock(); toast('Protezione rimossa'); };
 function baseWidth(){ return Math.min($('#pages').clientWidth - 16, 900); }
 function buildPages(){
   const box = $('#pagesIn'); box.innerHTML=''; rendered.clear();
@@ -430,7 +456,7 @@ const findIt = id => D.items.find(i=>i.id===id);
 /* pointer interactions on items */
 let drag = null;
 $('#pagesIn').addEventListener('pointerdown', e=>{
-  const el = e.target.closest('.it'); if (!el) return;
+  const el = e.target.closest('.it'); if (!el || D.locked) return;
   e.preventDefault();
   const it = findIt(el.dataset.id); if (!it) return;
   if (e.target.closest('.h-del')){ snapshot(); D.items = D.items.filter(x=>x!==it); el.remove(); selId=null; persist(); return; }
@@ -465,7 +491,7 @@ window.addEventListener('pointercancel', ()=>{ if (drag){ posItem(drag.el, Objec
 
 /* tap on empty area */
 $('#pagesIn').addEventListener('click', e=>{
-  if (!e.target.classList.contains('layer')) return;
+  if (!e.target.classList.contains('layer') || D.locked) return;
   if (selId) select(null);
   const wrap = e.target.closest('.pw'); const r = wrap.getBoundingClientRect();
   placeMenu(+wrap.dataset.p, (e.clientX-r.left)/r.width, (e.clientY-r.top)/r.height);
@@ -689,25 +715,27 @@ function markPng(t){
 
 $('#edBack').onclick = closeEditor;
 async function closeEditor(){
-  clearTimeout(saveT); if (D){ D.updated=Date.now(); await DB.put(D); }
+  clearTimeout(saveT); if (D && !D.locked){ D.updated=Date.now(); await DB.put(D); }
   if (PJS){ PJS.destroy(); PJS=null; }
   show('home'); bus.setTab('sign'); refreshHome();
 }
 $('#edMenu').onclick = ()=>{
   const s = sheet(`<h2>${esc(D.title)}</h2><div class="list">
-    <button data-a="ren">${ICON.pen}Rinomina</button>
+    ${D.locked?'':`<button data-a="ren">${ICON.pen}Rinomina</button>`}
     <button data-a="hist">${ICON.clock}Cronologia</button>
-    <button data-a="clr">${ICON.x}Rimuovi tutto ciò che ho inserito</button>
-    <button data-a="del" class="red">${ICON.trash}Elimina documento</button></div>`);
+    <button data-a="lock">${D.locked?ICON.unlock+'Rimuovi protezione':ICON.lock+'Proteggi'}</button>
+    ${D.locked?'':`<button data-a="clr">${ICON.x}Rimuovi tutto ciò che ho inserito</button>
+    <button data-a="del" class="red">${ICON.trash}Elimina documento</button>`}</div>`);
   s.el.onclick = async e=>{
     const a = e.target.closest('[data-a]')?.dataset.a; if (!a) return; s.el.parentNode.remove();
     if (a==='ren'){ const t=await ask('Rinomina documento', D.title); if(t&&t.trim()){ D.title=t.trim(); $('#edTitle').textContent=D.title; persist(); } }
     if (a==='hist') showHistory(D);
+    if (a==='lock'){ clearTimeout(saveT); select(null); await setLocked(D, !D.locked); applyLock(); toast(D.locked?'Documento protetto':'Protezione rimossa'); }
     if (a==='clr' && D.items.length){ snapshot(); D.items=[]; renderItems(); persist(); }
     if (a==='del' && await confirmBox('Eliminare il documento?','Verrà rimosso da questo dispositivo.','Elimina',true)){ await DB.del(D.id); D=null; if(PJS){PJS.destroy();PJS=null;} show('home'); bus.setTab('sign'); refreshHome(); }
   };
 };
-$('#edTitle').onclick = async ()=>{ const t=await ask('Rinomina documento', D.title); if(t&&t.trim()){ D.title=t.trim(); $('#edTitle').textContent=D.title; persist(); } };
+$('#edTitle').onclick = async ()=>{ if (D.locked) return toast('Documento protetto'); const t=await ask('Rinomina documento', D.title); if(t&&t.trim()){ D.title=t.trim(); $('#edTitle').textContent=D.title; persist(); } };
 
 /* ---------- signature pad ---------- */
 async function enterLandscape(){
@@ -1026,6 +1054,7 @@ function showDone(d){
   $('#dnDate').textContent = 'Completato '+fmtWhen(d.signedAt||d.updated).replace(/^O/,'o').replace(/^I/,'i');
   $('#dnPrev').src = d.thumbOut || d.thumb || '';
   $('#dnShare').classList.toggle('hidden', !(nativeApp() || (navigator.canShare && navigator.share)));
+  $('#dnEdit').classList.toggle('hidden', !!d.locked);
   show('done');
 }
 async function logEv(d, m){ d.events.push({t:Date.now(), m}); await DB.put(d); }

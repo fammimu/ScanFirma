@@ -565,7 +565,7 @@ function saveDocSoon() {
 }
 async function saveDoc() {
   const d = state.doc; if (!d) return;
-  d.updated = Date.now();
+  if (!d.locked) d.updated = Date.now();
   // una pagina da rielaborare non salva il JPEG vecchio: alla riapertura verra' rifatto dai parametri
   const clean = { ...d, pages: d.pages.map(({ dirty, rev, ...p }) => (dirty ? { ...p, processed: null } : p)) };
   try { await db.put(clean); } catch (e) { console.error(e); toast('Errore di salvataggio'); }
@@ -673,6 +673,8 @@ function updSelScan() {
   $('#doc-list').classList.toggle('sel-mode', on);
   bar.querySelector('.cnt').textContent = SELS.size + (SELS.size === 1 ? ' selezionata' : ' selezionate');
   document.querySelectorAll('#doc-list .doc-card').forEach((c) => c.classList.toggle('sel', SELS.has(c.dataset.id)));
+  const cards = [...document.querySelectorAll('#doc-list .doc-card.sel')];
+  bar.querySelector('[data-s=lock] span').textContent = on && cards.every((c) => c.classList.contains('locked')) ? 'Sblocca' : 'Proteggi';
 }
 function clearSelScan() { SELS.clear(); updSelScan(); }
 let scanGestures = false;
@@ -682,8 +684,19 @@ function bindScanGestures() {
     const a = e.target.closest('[data-s]')?.dataset.s; if (!a) return;
     if (a === 'cancel') return clearSelScan();
     const ids = [...SELS]; if (!ids.length) return;
+    const sel = (await db.all()).filter((d) => SELS.has(d.id));
+    if (a === 'lock') {
+      const on = !sel.every((d) => d.locked);
+      for (const d of sel) { d.locked = on; await db.put(d); }
+      clearSelScan(); refreshHome(); toast(on ? (sel.length === 1 ? 'Scansione protetta' : `${sel.length} scansioni protette`) : 'Protezione rimossa');
+      return;
+    }
+    const skipped = sel.filter((d) => d.locked);
+    skipped.forEach((d) => ids.splice(ids.indexOf(d.id), 1));
+    if (!ids.length) { toast('Le scansioni protette non si possono eliminare', 3000); return; }
+    const note = skipped.length ? ` Le scansioni protette (${skipped.length}) non verranno eliminate.` : '';
     const msg = ids.length === 1 ? 'La scansione selezionata verrà rimossa da questo dispositivo.' : `Le ${ids.length} scansioni selezionate verranno rimosse da questo dispositivo.`;
-    if (!(await confirmBox(ids.length === 1 ? 'Eliminare la scansione?' : `Eliminare ${ids.length} scansioni?`, msg, 'Elimina', true))) return;
+    if (!(await confirmBox(ids.length === 1 ? 'Eliminare la scansione?' : `Eliminare ${ids.length} scansioni?`, msg + note, 'Elimina', true))) return;
     for (const id of ids) await db.del(id);
     clearSelScan(); refreshHome();
   });
@@ -693,7 +706,7 @@ function bindScanGestures() {
       const id = card.dataset.id;
       if (SELS.size) { SELS.has(id) ? SELS.delete(id) : SELS.add(id); updSelScan(); return; }
       if (e.target.closest('.del')) {
-        const d = (await db.all()).find((x) => x.id === id); if (!d) return;
+        const d = (await db.all()).find((x) => x.id === id); if (!d || d.locked) return;
         if (!confirm(`Eliminare definitivamente "${d.name}"?`)) return;
         await db.del(id); refreshHome(); return;
       }
@@ -719,6 +732,7 @@ export async function renderScanHome() {
       <span class="selmark"><svg><use href="#i-check"/></svg></span>`;
     if (th) card.querySelector('.th').style.backgroundImage = `url(${objUrl(th)})`;
     card.querySelector('b').textContent = fullName(d);
+    if (d.locked) { card.classList.add('locked'); card.querySelector('b').insertAdjacentHTML('afterbegin', '<svg class="lockmark" aria-label="Protetta"><use href="#i-lock"/></svg>'); }
     card.querySelector('small').textContent = `${d.pages.length} pag. · ${fmtStamp(d.updated)}`;
     list.appendChild(card);
   }
@@ -728,6 +742,13 @@ export async function renderScanHome() {
 
 // Nome con estensione, se il documento ne ha una (file importato)
 const fullName = (d) => d.name + (d.ext ? '.' + d.ext : '');
+
+function applyDocLock() {
+  const on = !!(state.doc && state.doc.locked);
+  $('#view-doc').classList.toggle('locked', on); $('#doc-lock').hidden = !on;
+  $('#doc-name').readOnly = on;
+  if (on) { $('#adjust').hidden = true; $('#t-adj').classList.remove('on'); }
+}
 
 function openDoc(d) {
   state.doc = d;
@@ -1026,6 +1047,7 @@ async function showDoc() {
   state.pageIdx = Math.min(state.pageIdx, d.pages.length - 1);
   show('doc');
   $('#doc-name').value = fullName(d);
+  applyDocLock();
   buildFilterBar();
   await refreshPage();
   renderStrip();
@@ -1317,6 +1339,7 @@ function bind() {
   window.addEventListener('resize', () => { if (nav.view === 'crop') layoutCrop(); });
 
   // documento
+  $('#doc-unlock').onclick = async () => { const d = state.doc; if (!d) return; d.locked = false; applyDocLock(); await saveDoc(); toast('Protezione rimossa'); };
   $('#doc-back').onclick = async () => { await saveDoc(); state.doc = null; show('home'); refreshHome(); };
   $('#doc-name').onchange = (e) => {
     const d = state.doc; let v = e.target.value.trim();

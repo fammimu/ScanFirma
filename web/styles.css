@@ -350,3 +350,20 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .dt td{padding:7px 0;border-bottom:1px solid var(--line,#eee);vertical-align:top}
 .dt td:first-child{color:var(--mut,#667);width:42%}
 .dt td:last-child{word-break:break-word}
+
+/* documenti protetti */
+.lockbar{display:flex;align-items:center;gap:8px;padding:8px 12px;background:#fff6dc;color:#6b4e00;font-size:13px;border-bottom:1px solid #eedca0}
+.lockbar[hidden]{display:none}
+.lockbar svg{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8}
+.lockbar span{flex:1}
+.lockbar button{border:1px solid #d9bf6a;background:#fff;border-radius:8px;padding:5px 8px;font:inherit;font-size:12px;color:inherit}
+.lockmark{display:inline-block;width:14px;height:14px;vertical-align:-2px;margin-right:4px;color:#8a6500}
+.doc-card.locked .del{display:none}
+#view-doc.locked .doc-tools .tool:not(.sign),#view-doc.locked #filters,#view-doc.locked #adjust{display:none}
+#view-doc.locked .doc-tools{justify-content:center}
+#view-editor.locked .it{pointer-events:none}
+#view-editor.locked .it .h{display:none}
+#view-editor.locked #edUndo,#view-editor.locked #edDone,#view-editor.locked #tip{display:none}
+.selbar{gap:4px;padding:8px 6px}
+.selbar button{min-width:58px;padding:0 6px}
+.selbar .cnt{overflow:hidden;text-overflow:ellipsis}

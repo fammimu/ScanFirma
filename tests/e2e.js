@@ -223,6 +223,52 @@ const makePdf = (p) => p.evaluate(async () => {
     await p.tap('.doc .t >> nth=0'); await p.waitForSelector('#view-editor.active'); await p.click('#edBack'); await p.waitForSelector('#view-home.active');
   });
 
+  await step('protezione: blocca modifica ed eliminazione (menu, selezione multipla, scansioni)', async () => {
+    await p.click('.home-tab[data-tab=sign]'); await p.waitForSelector('.doc .t', { state: 'visible' }); await wait(p, 300);
+    const cdp = await ctx.newCDPSession(p);
+    const longPress = async (sel) => { const r = await p.locator(sel).first().boundingBox();
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: r.x + 30, y: r.y + 5, id: 1 }] }); await wait(p, 800);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); };
+    const n0 = await p.locator('.doc').count();
+    await p.locator('.doc [data-m]').first().click(); await p.click('#modals [data-a=lock]'); await wait(p, 400);
+    ok(await p.locator('.doc.locked').count() === 1, 'lucchetto nella lista');
+    await p.locator('.doc [data-m]').first().click(); await p.waitForSelector('#modals [data-a=info]');
+    ok(await p.locator('#modals [data-a=del], #modals [data-a=ren]').count() === 0, 'menu senza elimina/rinomina');
+    await p.evaluate(() => document.querySelector('#modals .ov:last-child')._close());
+    // selezione: il protetto non viene eliminato
+    await longPress('.doc .t'); await p.click('#selBar [data-s=del]'); await wait(p, 400);
+    ok(await p.locator('.doc').count() === n0 && await p.locator('#modals [data-a=ok]').count() === 0, 'protetto eliminato');
+    ok((await p.textContent('#selBar [data-s=lock]')).includes('Sblocca'), 'Sblocca');
+    await p.click('#selBar [data-s=cancel]');
+    // editor in sola lettura
+    await p.tap('.doc .t >> nth=0'); await p.waitForSelector('#view-editor.active, #view-done.active');
+    if (await p.locator('#view-editor.active').count()) {
+      ok(await p.locator('#ed-lock').isVisible() && await p.locator('#edDone').isHidden(), 'editor protetto');
+      await p.waitForSelector('.pw .layer'); await p.locator('.pw .layer').first().click({ position: { x: 40, y: 40 }, force: true }); await wait(p, 200);
+      ok(await p.locator('#modals [data-t]').count() === 0, 'inserimento non bloccato');
+      await p.click('#ed-unlock'); await wait(p, 200); ok(await p.locator('#edDone').isVisible(), 'sbloccato');
+      await p.click('#edBack');
+    } else { ok(await p.locator('#dnEdit').isHidden(), 'modifica nascosta'); await p.click('#dnBack'); }
+    await p.waitForSelector('#view-home.active');
+    // selezione multipla: proteggi e sblocca
+    await longPress('.doc .t'); await p.locator('.doc .t').nth(1).tap();
+    const was = await p.textContent('#selBar [data-s=lock]'); ok(was.includes('Proteggi'), 'Proteggi: ' + was);
+    await p.click('#selBar [data-s=lock]'); await wait(p, 500); ok(await p.locator('.doc.locked').count() === 2, 'due protetti');
+    await longPress('.doc .t'); await p.locator('.doc .t').nth(1).tap(); await p.click('#selBar [data-s=lock]'); await wait(p, 500);
+    ok(await p.locator('.doc.locked').count() === 0, 'sbloccati');
+    // scansioni
+    await p.click('.home-tab[data-tab=scan]'); await p.waitForSelector('.doc-card');
+    await longPress('.doc-card'); await p.click('#scSelBar [data-s=lock]'); await wait(p, 500);
+    ok(await p.locator('.doc-card.locked').count() === 1 && await p.locator('.doc-card.locked .del').isHidden(), 'scansione protetta');
+    await p.locator('.doc-card.locked').tap(); await p.waitForSelector('#view-doc.active');
+    ok(await p.locator('#doc-lock').isVisible() && await p.locator('#t-del').isHidden() && await p.locator('#t-crop').isHidden() && await p.locator('#filters').isHidden(), 'strumenti nascosti');
+    ok(await p.getAttribute('#doc-name', 'readonly') !== null, 'nome in sola lettura');
+    await p.click('#doc-unlock'); await wait(p, 300); ok(await p.locator('#t-del').isVisible(), 'sbloccata');
+    await p.click('#doc-back'); await p.waitForSelector('#view-home.active'); await wait(p, 400);
+    ok(await p.locator('.doc-card.locked').count() === 0, 'protezione rimossa');
+    await p.click('.home-tab[data-tab=sign]');
+  });
+
   await step('scansioni: long press seleziona, elimina in blocco', async () => {
     await p.click('.home-tab[data-tab=scan]'); await wait(p, 600); await p.waitForSelector('.doc-card');
     const cdp = await ctx.newCDPSession(p);
