@@ -1,30 +1,31 @@
 /* Scanfirma desktop (Windows): la PWA dentro una finestra Electron.
- * I dati (firme, testi, documenti) stanno in "ScanfirmaData", accanto all'.exe portatile. */
-const { app, BrowserWindow, protocol, net, shell, session, dialog, Menu } = require('electron');
+ * Tutti i dati stanno in un solo file, "Scanfirma.dat", accanto all'.exe portatile (formato: web/js/store.js).
+ * Il browser lavora in un profilo temporaneo, svuotato alla chiusura. */
+const { app, BrowserWindow, protocol, net, shell, session, dialog, Menu, ipcMain } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const os = require('os');
+const crypto = require('crypto');
 const { pathToFileURL } = require('url');
 
-// --- cartella dati accanto all'exe (se non scrivibile, si ripiega sul profilo dell'utente) ---
+// --- dati accanto all'exe: Scanfirma.dat (se la cartella non e' scrivibile, profilo dell'utente) ---
 const exeDir = process.env.PORTABLE_EXECUTABLE_DIR || path.dirname(process.execPath);
-const DATA_NAME = 'ScanfirmaData', OLD_NAME = 'Scanfirma-dati';
-let dataDir = path.join(exeDir, DATA_NAME), portable = true, fallbackNote = '';
-// dati delle versioni precedenti: la cartella viene rinominata (se non si riesce, si continua a usare quella vecchia)
-const oldDir = path.join(exeDir, OLD_NAME);
-if (!fs.existsSync(dataDir) && fs.existsSync(oldDir)) {
-  try { fs.renameSync(oldDir, dataDir); } catch (_) { dataDir = oldDir; }
+const DAT = path.join(exeDir, 'Scanfirma.dat'), TMP = DAT + '.tmp';
+const OLD_DIRS = ['ScanfirmaData', 'Scanfirma-dati'].map((n) => path.join(exeDir, n));   // versioni precedenti
+
+function writable(dir) {
+  const probe = path.join(dir, `.scanfirma-${process.pid}.tmp`);
+  try { fs.writeFileSync(probe, ''); fs.unlinkSync(probe); return true; } catch (_) { return false; }
 }
-try {
-  fs.mkdirSync(dataDir, { recursive: true });
-  fs.accessSync(dataDir, fs.constants.W_OK);
-} catch (_) {
-  portable = false;
-  dataDir = path.join(app.getPath('appData'), 'Scanfirma');
-  fallbackNote = 'La cartella accanto al programma non e\' scrivibile: i dati sono salvati in\n' + dataDir;
-  fs.mkdirSync(dataDir, { recursive: true });
-}
-app.setPath('userData', dataDir);
-app.setPath('sessionData', dataDir);
+const portable = writable(exeDir);
+const profile = portable
+  ? path.join(os.tmpdir(), 'Scanfirma-' + crypto.createHash('sha1').update(exeDir).digest('hex').slice(0, 10))
+  : path.join(app.getPath('appData'), 'Scanfirma');
+fs.mkdirSync(profile, { recursive: true });
+app.setPath('userData', profile);
+app.setPath('sessionData', profile);
+
+const WEB_DIR_NOTE = 'La cartella accanto al programma non e\' scrivibile: i dati sono salvati in\n' + profile;
 
 const WEB = app.isPackaged ? path.join(process.resourcesPath, 'web') : path.join(__dirname, '..', 'web');
 const ICON = app.isPackaged ? path.join(process.resourcesPath, 'icon.png') : path.join(__dirname, '..', 'icon.png');
@@ -34,17 +35,113 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: t
 
 const firstInstance = app.requestSingleInstanceLock();
 if (!firstInstance) { app.quit(); }
-
-// Nella cartella servono solo i dati (IndexedDB, Local Storage, preferenze): il resto sono cache
-// che Chromium ricrea da solo, quindi si limitano e si cancellano all'avvio e alla chiusura.
-const CACHES = ['Cache', 'Code Cache', 'GPUCache', 'DawnCache', 'DawnGraphiteCache', 'DawnWebGPUCache', 'GrShaderCache',
-  'ShaderCache', 'Shared Dictionary', 'blob_storage', 'Crashpad', 'Dictionaries', 'Session Storage'];
-function cleanCaches() {
-  for (const n of CACHES) { try { fs.rmSync(path.join(dataDir, n), { recursive: true, force: true }); } catch (_) { /* in uso: si riprova al prossimo avvio */ } }
-}
-if (firstInstance) cleanCaches();
 app.commandLine.appendSwitch('disable-gpu-shader-disk-cache');
 app.commandLine.appendSwitch('disk-cache-size', '1048576');
+
+// il file e' integro se l'intestazione e la dimensione tornano
+function validDat(file) {
+  let fd;
+  try {
+    fd = fs.openSync(file, 'r');
+    const head = Buffer.alloc(11);
+    if (fs.readSync(fd, head, 0, 11, 0) !== 11 || head.toString('latin1', 0, 7) !== 'SFDAT1\n') return false;
+    const json = Buffer.alloc(head.readUInt32LE(7));
+    if (fs.readSync(fd, json, 0, json.length, 11) !== json.length) return false;
+    const total = JSON.parse(json.toString('utf8')).bins.reduce((s, n) => s + n, 11 + json.length);
+    return fs.fstatSync(fd).size === total;
+  } catch (_) { return false; } finally { if (fd !== undefined) fs.closeSync(fd); }
+}
+// svuota il profilo temporaneo (tranne il blocco di istanza unica)
+function wipeProfile() {
+  for (const n of fs.readdirSync(profile)) {
+    if (/^(Singleton|lockfile)/.test(n)) continue;
+    try { fs.rmSync(path.join(profile, n), { recursive: true, force: true }); } catch (_) { /* in uso */ }
+  }
+}
+
+// cosa deve fare la pagina all'avvio: caricare il file, importare la vecchia cartella o partire da zero
+let mode = 'new', startError = '', oldDir = '';
+if (firstInstance && portable) {
+  wipeProfile();
+  try {
+    if (!validDat(DAT) && validDat(TMP)) {          // interruzione tra scrittura e sostituzione
+      if (fs.existsSync(DAT)) fs.renameSync(DAT, DAT + '.danneggiato');
+      fs.renameSync(TMP, DAT);
+    }
+    if (fs.existsSync(DAT)) {
+      if (validDat(DAT)) { mode = 'restore'; fs.rmSync(TMP, { force: true }); }
+      else startError = 'Il file Scanfirma.dat risulta danneggiato. Non e\' stato modificato: conservalo e ripristina una copia.';
+    } else {
+      oldDir = OLD_DIRS.find((d) => fs.existsSync(path.join(d, 'IndexedDB'))) || '';
+      if (oldDir) {
+        for (const n of ['IndexedDB', 'Local Storage']) {
+          if (fs.existsSync(path.join(oldDir, n))) fs.cpSync(path.join(oldDir, n), path.join(profile, n), { recursive: true });
+        }
+        mode = 'migrate';
+      }
+    }
+  } catch (e) { startError = 'Impossibile leggere i dati: ' + e.message + '\nChiudi le altre copie di Scanfirma e riprova.'; }
+}
+
+// --- scrittura e lettura di Scanfirma.dat per conto della pagina ---
+let ready = false, out = null, closing = false, flushTimer = null, sealed = false;
+const closeOut = () => { if (out !== null) { try { fs.closeSync(out); } catch (_) { /* gia' chiuso */ } out = null; } };
+const sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+function replaceDat() {
+  for (let i = 0; ; i++) {             // antivirus o indicizzazione possono tenere il file per un istante
+    try { fs.renameSync(TMP, DAT); return; } catch (e) { if (i >= 20) throw e; sleepSync(150); }
+  }
+}
+function handleStore() {
+  const handle = (name, fn) => ipcMain.handle('store:' + name, (e, ...args) => {
+    if (!e.senderFrame.url.startsWith('app://scanfirma/')) throw new Error('non consentito');
+    return fn(...args);
+  });
+  handle('mode', () => (ready ? 'live' : mode));
+  handle('ready', () => {
+    ready = true;
+  });
+  handle('read', (offset, length) => {
+    const fd = fs.openSync(DAT, 'r');
+    try { const b = Buffer.alloc(length); return b.subarray(0, fs.readSync(fd, b, 0, length, offset)); } finally { fs.closeSync(fd); }
+  });
+  handle('begin', () => { if (sealed) throw new Error('chiusura in corso'); closeOut(); out = fs.openSync(TMP, 'w'); });
+  handle('chunk', (data) => {
+    for (let o = 0; o < data.length;) o += fs.writeSync(out, data, o, data.length - o);
+    if (flushTimer) armFlushTimer();
+  });
+  handle('commit', (size) => {
+    fs.fsyncSync(out); closeOut();
+    if (fs.statSync(TMP).size !== size || !validDat(TMP)) throw new Error('scrittura incompleta (spazio esaurito?)');
+    replaceDat();
+    if (mode === 'migrate') {
+      mode = 'restore';
+      dialog.showMessageBox(win, { type: 'info', title: 'Scanfirma', message: 'I tuoi dati ora sono in Scanfirma.dat',
+        detail: 'Controlla che documenti, firme e testi ci siano tutti. Poi puoi eliminare la cartella\n' + oldDir });
+    }
+  });
+  ipcMain.on('store:failed', (_e, msg) => {
+    dialog.showErrorBox('Scanfirma', 'Impossibile caricare i dati: ' + msg + '\nIl file Scanfirma.dat non e\' stato modificato.');
+    ready = false; app.exit(1);
+  });
+  ipcMain.on('store:flushed', async (_e, ok, msg) => {
+    clearTimeout(flushTimer); flushTimer = null;
+    if (ok) return finishClose(true);
+    askClose(msg);
+  });
+}
+function armFlushTimer() { clearTimeout(flushTimer); flushTimer = setTimeout(() => { flushTimer = null; askClose('nessuna risposta'); }, 30000); }
+function askClose(msg) {
+  const r = dialog.showMessageBoxSync(win, { type: 'warning', title: 'Scanfirma', message: 'Le ultime modifiche non sono state salvate',
+    detail: msg + '\nControlla spazio e accesso alla cartella del programma.', buttons: ['Torna all\'app', 'Chiudi senza salvare'], defaultId: 0, cancelId: 0 });
+  if (r === 1) finishClose(false); else closing = false;
+}
+// alla chiusura, se tutto e' nel file, nel PC non restano dati
+async function finishClose(saved) {
+  sealed = true;                               // da qui Scanfirma.dat non si tocca piu'
+  if (saved) { try { await session.defaultSession.clearStorageData(); } catch (_) { /* si svuota al prossimo avvio */ } }
+  if (win) win.destroy();
+}
 
 let win = null;
 function createWindow() {
@@ -53,7 +150,7 @@ function createWindow() {
     title: 'Scanfirma',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false,
-      additionalArguments: [`--app-version=${encodeURIComponent(require('./package.json').version)}`, `--data-dir=${encodeURIComponent(dataDir)}`, `--portable=${portable ? 1 : 0}`]
+      additionalArguments: [`--app-version=${encodeURIComponent(require('./package.json').version)}`, `--data-dir=${encodeURIComponent(portable ? DAT : profile)}`, `--portable=${portable ? 1 : 0}`]
     }
   });
   win.once('ready-to-show', () => win.show());
@@ -61,6 +158,12 @@ function createWindow() {
   // i link esterni si aprono nel browser, non nella finestra
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:/.test(url)) shell.openExternal(url); return { action: 'deny' }; });
   win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith('app://')) { e.preventDefault(); if (/^https?:/.test(url)) shell.openExternal(url); } });
+  win.on('close', (e) => {
+    if (!ready) return;                       // dati non ancora caricati: non c'e' nulla da salvare
+    e.preventDefault();
+    if (closing) return;
+    closing = true; armFlushTimer(); win.webContents.send('store:flush');
+  });
   win.on('closed', () => { win = null; });
 }
 
@@ -76,10 +179,13 @@ app.whenReady().then(() => {
   session.defaultSession.setPermissionRequestHandler((wc, permission, cb) => cb(['media', 'clipboard-sanitized-write'].includes(permission)));
   // salvataggio PDF/immagini: finestra "Salva con nome" di Windows
   session.defaultSession.on('will-download', () => { /* senza setSavePath Electron mostra la finestra di salvataggio */ });
+  if (!firstInstance) return;
+  if (startError) { dialog.showErrorBox('Scanfirma', startError); app.exit(1); return; }
+  if (portable) handleStore();
   createWindow();
-  if (fallbackNote) dialog.showMessageBox(win, { type: 'info', title: 'Scanfirma', message: 'Dati non portatili', detail: fallbackNote });
+  if (!portable) dialog.showMessageBox(win, { type: 'info', title: 'Scanfirma', message: 'Dati non portatili', detail: WEB_DIR_NOTE });
   app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow(); });
 });
 app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
 app.on('window-all-closed', () => app.quit());
-app.on('quit', () => { if (firstInstance) cleanCaches(); });
+app.on('quit', () => { if (firstInstance && portable) wipeProfile(); });

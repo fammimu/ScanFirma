@@ -1,6 +1,7 @@
 import { $, bus, sheet, nav, nativeApp, toast, applyCamMode } from './util.js';
 import { initScan } from './scan.js';
 import { initSign } from './sign.js';
+import { openStore } from './store.js';
 
 /* ---------- tab della home ---------- */
 const home = $('#view-home');
@@ -12,8 +13,6 @@ function setTab(tab) {
 bus.setTab = setTab;
 bus.refreshHome = () => { bus.renderScanHome && bus.renderScanHome(); bus.renderSignHome && bus.renderSignHome(); };
 document.querySelectorAll('.home-tab').forEach((b) => (b.onclick = () => setTab(b.dataset.tab)));
-applyCamMode();
-try { const t = localStorage.getItem('scanfirma.tab'); if (t === 'scan' || t === 'sign') setTab(t); } catch (_) { /* ignora */ }
 
 /* ---------- pulsante Importa ---------- */
 $('#btn-import').onclick = () => {
@@ -31,6 +30,10 @@ $('#btn-import').onclick = () => {
 
 /* ---------- avvio ---------- */
 (async () => {
+  // versione desktop: i dati vanno caricati da Scanfirma.dat prima di leggere qualsiasi cosa
+  if (!(await openStore((msg) => toast(msg, 8000)))) return;
+  applyCamMode();
+  try { const t = localStorage.getItem('scanfirma.tab'); if (t === 'scan' || t === 'sign') setTab(t); } catch (_) { /* ignora */ }
   initScan();
   await initSign();
   $('#btnSettings').onclick = () => bus.settings();

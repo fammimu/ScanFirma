@@ -2,7 +2,7 @@
 const CACHE = 'scanfirma-v2';
 const ASSETS = [
   './', 'index.html', 'styles.css', 'manifest.webmanifest',
-  'js/main.js', 'js/util.js', 'js/scan.js', 'js/sign.js', 'js/pdfmaker.js',
+  'js/main.js', 'js/store.js', 'js/util.js', 'js/scan.js', 'js/sign.js', 'js/pdfmaker.js',
   'vendor/pdf.min.js', 'vendor/pdf.worker.min.js', 'vendor/pdf-lib.min.js', 'vendor/opencv.js',
   'fonts/DancingScript.woff2',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png', 'icons/apple-touch-icon.png'

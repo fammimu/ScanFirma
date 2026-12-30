@@ -5,7 +5,7 @@
 Scanner di documenti e firma PDF, **offline** e senza server: tutto resta sul dispositivo.
 Si usa come PWA nel browser e come app Android (una WebView che contiene la stessa PWA).
 
-**Versione attuale: 1.0.13** · la versione appare in *Impostazioni* (nell'app Android anche il numero di build).
+**Versione attuale: 1.0.14** · la versione appare in *Impostazioni* (nell'app Android anche il numero di build).
 
 ## Funzioni
 - **Scansione:** fotocamera o foto dalla galleria, rilevamento automatico dei bordi (OpenCV, anche con luce scarsa o irregolare, con suggerimento torcia), correzione della prospettiva, filtri, esportazione in PDF, JPEG o PNG.
@@ -27,7 +27,7 @@ Sul computer la **fotocamera e' disattivata di default**: si importano immagini 
 ### EXE portatile per Windows
 In alternativa alla PWA c'e' un unico `.exe` portatile (Electron, circa 90 MB), senza installazione e utilizzabile offline.
 Si scarica da *Actions > Windows EXE portatile* (artifact `scanfirma-windows-portatile`) o dalla release di un tag `v*.*.*`.
-**Firme, testi salvati e documenti restano nella cartella `ScanfirmaData` accanto all'`.exe`** (le cartelle `Scanfirma-dati` delle versioni precedenti vengono rinominate da sole): copia insieme file e cartella (ad esempio su una chiavetta) per portarli con te.
+**Documenti, scansioni, firme, testi e impostazioni stanno in un solo file, `Scanfirma.dat`, accanto all'`.exe`**: per portarli con te copia i due file (ad esempio su una chiavetta), dopo aver chiuso il programma. Il file viene riscritto pochi secondi dopo ogni modifica e alla chiusura, passando da `Scanfirma.dat.tmp`, così un'interruzione non lo rovina. Mentre il programma è aperto (o dopo un arresto anomalo, fino al riavvio) una copia di lavoro sta nella cartella temporanea del PC; chiudendolo viene svuotata. Chi ha la vecchia cartella `ScanfirmaData` trova i dati importati al primo avvio: la cartella non viene toccata e si può eliminare dopo aver controllato.
 Se la cartella non e' scrivibile (ad esempio una chiavetta protetta) i dati vanno in `%APPDATA%\Scanfirma` e l'app lo segnala.
 L'`.exe` non e' firmato digitalmente: al primo avvio Windows SmartScreen mostra "Windows ha protetto il PC": *Ulteriori informazioni > Esegui comunque*.
 L'aggiornamento e' manuale: sostituisci l'`.exe` con quello nuovo e tieni la cartella dei dati.
@@ -76,7 +76,7 @@ Alcuni hosting (AlterVista) bloccano l'FTP per Paese: autorizza gli Stati Uniti 
 Apri la cartella in Android Studio e usa *Build > Build APK(s)*, oppure da terminale `./gradlew assembleDebug`.
 Richiede Android 10 (API 29) o superiore.
 
-**Versione:** `versionName` viene dal tag (`v1.0.6` > `1.0.6`), `versionCode` dal numero di esecuzione del workflow. Senza tag vale `1.0.13`.
+**Versione:** `versionName` viene dal tag (`v1.0.6` > `1.0.6`), `versionCode` dal numero di esecuzione del workflow. Senza tag vale `1.0.14`.
 
 ### Release firmata
 1. Crea la chiave sul tuo computer: `bash tools/crea-chiave-release.sh` (serve `keytool`, incluso in Android Studio). Lo script ti guida e prepara i valori per i secret.
