@@ -27,14 +27,13 @@ const DB = {
   kget(k){ return this.db ? this.req('kv','readonly',s=>s.get(k)) : Promise.resolve(this.mem.kv.get(k)); },
   kset(k,v){ return this.db ? this.req('kv','readwrite',s=>s.put(v,k)) : Promise.resolve(this.mem.kv.set(k,v)); }
 };
-let S = {name:'', initials:'', dateFmt:'short', stamp:false, color:'#14213d', snippets:[], sort:'recent'};
-let SIGS = {sign:[], initial:[]};
+let S = {name:'', dateFmt:'short', stamp:false, color:'#14213d', snippets:[], sort:'recent'};
+let SIGS = {sign:[]};
 const saveS = () => DB.kset('settings', S);
 const saveSigs = () => DB.kset('sigs', SIGS);
 
 const ICON = {
   sign:'<svg viewBox="0 0 24 24"><path d="M3 17c2-1 3-6 5-6s0 5 2 5 2-4 4-4 1 3 3 3 2-1 4-1"/><path d="M3 21h18"/></svg>',
-  initial:'<svg viewBox="0 0 24 24"><path d="M5 18L9 6l4 12M6.5 14h5"/><path d="M15 6v9a3 3 0 0 0 5 2"/></svg>',
   text:'<svg viewBox="0 0 24 24"><path d="M5 6h14M12 6v13M9 19h6"/></svg>',
   name:'<svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/></svg>',
   date:'<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>',
@@ -498,7 +497,7 @@ $('#pagesIn').addEventListener('click', e=>{
 });
 function placeMenu(page, fx, fy){
   const s = sheet(`<h2>Cosa vuoi inserire?</h2><div class="grid">
-    <button data-t="sign">${ICON.sign}Firma</button><button data-t="initial">${ICON.initial}Sigla</button>
+    <button data-t="sign">${ICON.sign}Firma</button>
     <button data-t="text">${ICON.text}Testo</button><button data-t="name">${ICON.name}Nome</button>
     <button data-t="date">${ICON.date}Data</button><button data-t="x">${ICON.x}Croce</button>
     <button data-t="v">${ICON.v}Spunta</button><button data-t="snip">${ICON.note}Salvati</button><button data-t="cancel" style="color:var(--mut)">${ICON.trash.replace('M3 6h18M8 6V4h8v2M6 6l1 15h10l1-15','M6 6l12 12M18 6L6 18')}Chiudi</button></div>`);
@@ -507,9 +506,9 @@ function placeMenu(page, fx, fy){
     s.el.parentNode.remove();
     if (t==='cancel') return;
     const P = D.pages[page], ar = P.w/P.h;
-    if (t==='sign' || t==='initial'){
-      const r = await sigPad(t); if (!r) return;
-      const w = t==='sign' ? 0.30 : 0.11;
+    if (t==='sign'){
+      const r = await sigPad(); if (!r) return;
+      const w = 0.30;
       const h = w * ar / r.aspect;
       const it = {id:uid(), type:'img', kind:t, page, src:r.src, w, h, x:clamp(fx-w/2,0,1-w), y:clamp(fy-h/2,0,1-h)};
       snapshot(); D.items.push(it);
@@ -613,8 +612,8 @@ function pickJsonFile(){
 }
 async function exportBackup(){
   const data = {app:'scanfirma', version:1, created:new Date().toISOString(),
-    settings:{name:S.name, initials:S.initials, dateFmt:S.dateFmt, stamp:!!S.stamp, color:S.color, snippets:S.snippets||[]},
-    sigs:{sign:SIGS.sign||[], initial:SIGS.initial||[]}};
+    settings:{name:S.name, dateFmt:S.dateFmt, stamp:!!S.stamp, color:S.color, snippets:S.snippets||[]},
+    sigs:{sign:SIGS.sign||[]}};
   const blob = new Blob([JSON.stringify(data)], {type:'application/json'});
   downloadBlob(blob, 'scanfirma-backup-'+fmtDate(new Date(),'iso')+'.json');
 }
@@ -626,14 +625,13 @@ async function importBackup(){
   const str = v=>typeof v==='string' ? v : '';
   const okSig = x=>x && typeof x.src==='string' && /^data:image\/(png|jpeg|webp);base64,/.test(x.src);
   let nSig = 0, nTxt = 0;
-  for (const k of ['sign','initial']){
-    SIGS[k] = SIGS[k]||[];
-    for (const x of (Array.isArray(data.sigs[k])?data.sigs[k]:[])){
-      if (!okSig(x) || SIGS[k].some(y=>y.src===x.src)) continue;
-      SIGS[k].push(x); nSig++;
-    }
-    SIGS[k] = SIGS[k].slice(0,20);
+  SIGS.sign = SIGS.sign||[];
+  // i backup precedenti hanno anche le sigle: si importano tra le firme
+  for (const x of ['sign','initial'].flatMap(k=>Array.isArray(data.sigs[k])?data.sigs[k]:[])){
+    if (!okSig(x) || SIGS.sign.some(y=>y.src===x.src)) continue;
+    SIGS.sign.push(x); nSig++;
   }
+  SIGS.sign = SIGS.sign.slice(0,20);
   S.snippets = S.snippets||[];
   for (const x of (Array.isArray(data.settings.snippets)?data.settings.snippets:[])){
     const label = str(x&&x.label).trim().slice(0,80), text = str(x&&x.text).trim().slice(0,2000);
@@ -642,7 +640,6 @@ async function importBackup(){
   }
   const st = data.settings;               // le preferenze si riprendono solo se qui sono vuote
   if (!S.name && str(st.name)) S.name = str(st.name).slice(0,80);
-  if (!S.initials && str(st.initials)) S.initials = str(st.initials).slice(0,6);
   await saveS(); await saveSigs();
   toast(nSig||nTxt ? `Importati ${nSig} firme e ${nTxt} testi` : 'Niente di nuovo da importare', 3500);
   return true;
@@ -691,7 +688,7 @@ async function addSigFromImage(){
     const out = (probe && probe.hasAlpha) ? probe : await imageToSig(file, true);
     busy(false);
     if (!out) return toast('Nessuna firma trovata nell\'immagine');
-    SIGS.sign = [out, ...(SIGS.sign||[]).filter(x=>x.src!==out.src)].slice(0,8); saveSigs();
+    SIGS.sign = [out, ...(SIGS.sign||[]).filter(x=>x.src!==out.src)].slice(0,16); saveSigs();
     toast(probe && probe.hasAlpha ? 'Firma salvata (sfondo trasparente)' : 'Firma salvata (sfondo rimosso)');
   }catch(e){ busy(false); console.error(e); toast('Immagine non leggibile'); }
 }
@@ -755,12 +752,11 @@ async function leaveLandscape(st){
   try{ if (st.locked) screen.orientation.unlock(); }catch(_){}
   try{ if (st.fs && document.fullscreenElement) await document.exitFullscreen(); }catch(_){}
 }
-function sigPad(kind){
+function sigPad(){
   return new Promise(res=>{
-    const isI = kind==='initial';
-    const list = SIGS[kind]||[];
+    const list = SIGS.sign||[];
     let color = S.color, tab = 'draw', strokes = [], cur = null, saveIt = true, done = false;
-    const defTyped = isI ? (S.initials || initialsOf(S.name)) : S.name;
+    const defTyped = S.name;
     const land = enterLandscape(); // started inside the tap gesture
     const ov = document.createElement('div'); ov.className = 'padfs';
     ov.innerHTML = `
@@ -778,8 +774,8 @@ function sigPad(kind){
       <div class="parea" id="pArea">
         <canvas id="pad"></canvas>
         <div class="base"></div>
-        <div class="hint">${isI?'Traccia qui la sigla':'Firma qui con il dito'}</div>
-        <div class="cons">Inserendo la ${isI?'sigla':'firma'} acconsenti all'uso della firma elettronica su questo documento</div>
+        <div class="hint">Firma qui con il dito</div>
+        <div class="cons">Inserendo la firma acconsenti all'uso della firma elettronica su questo documento</div>
         <div class="rot">Ruota il telefono in orizzontale per avere più spazio</div>
       </div>
       <div class="parea hidden" id="pImg">
@@ -787,7 +783,7 @@ function sigPad(kind){
           <label class="ck"><input type="checkbox" id="imgBg" checked> Rimuovi sfondo bianco</label></div>
         <div id="imgPrev"><span class="small">Carica un PNG con sfondo trasparente oppure una foto della firma su foglio bianco.</span></div>
       </div>
-      <div class="parea hidden" id="pType"><input class="fld" id="tIn" placeholder="${isI?'La tua sigla':'Il tuo nome'}" value="${esc(defTyped||'')}"><div id="typePrev"></div></div>`;
+      <div class="parea hidden" id="pType"><input class="fld" id="tIn" placeholder="Il tuo nome" value="${esc(defTyped||'')}"><div id="typePrev"></div></div>`;
     $('#modals').appendChild(ov);
     try{ history.pushState({m:1}, ''); }catch(_){}
     const finish = async (v) => {
@@ -882,33 +878,31 @@ function sigPad(kind){
     });
     ov.querySelector('.saved')?.addEventListener('click', e=>{
       const rm = e.target.closest('[data-rm]');
-      if (rm){ e.stopPropagation(); SIGS[kind].splice(+rm.dataset.rm,1); saveSigs(); rm.parentNode.remove(); return; }
+      if (rm){ e.stopPropagation(); SIGS.sign.splice(+rm.dataset.rm,1); saveSigs(); rm.parentNode.remove(); return; }
       const b = e.target.closest('[data-i]'); if (!b) return;
-      finish(SIGS[kind][+b.dataset.i]);
+      finish(SIGS.sign[+b.dataset.i]);
     });
     ov.querySelector('[data-a=no]').onclick = () => finish(null);
     ov.querySelector('[data-a=ok]').onclick = async ()=>{
       let out;
       if (tab==='draw'){
-        if (!strokes.some(st=>st.p.length)) return toast(isI?'Traccia la sigla prima di inserirla':'Disegna la firma prima di inserirla');
+        if (!strokes.some(st=>st.p.length)) return toast('Disegna la firma prima di inserirla');
         out = cropCanvas(cv);
         if (!out) return toast('Impossibile leggere la firma. Cancellala e riprova.');
       } else if (tab==='img'){
         if (!imgSig) return toast('Scegli prima un\'immagine');
         out = {src:imgSig.src, aspect:imgSig.aspect};
       } else {
-        const v = tIn.value.trim(); if (!v) return toast('Scrivi '+(isI?'la sigla':'il tuo nome'));
+        const v = tIn.value.trim(); if (!v) return toast('Scrivi il tuo nome');
         out = await typedSig(v, color);
-        if (!isI && !S.name){ S.name=v; saveS(); }
-        if (isI && !S.initials){ S.initials=v; saveS(); }
+        if (!S.name){ S.name=v; saveS(); }
       }
-      if (saveIt){ SIGS[kind] = [out, ...(SIGS[kind]||[]).filter(x=>x.src!==out.src)].slice(0,8); saveSigs(); }
+      if (saveIt){ SIGS.sign = [out, ...(SIGS.sign||[]).filter(x=>x.src!==out.src)].slice(0,16); saveSigs(); }
       if (color !== S.color){ S.color = color; saveS(); }
       finish(out);
     };
   });
 }
-function initialsOf(n){ return (n||'').split(/\s+/).filter(Boolean).map(w=>w[0].toUpperCase()).join('').slice(0,3); }
 function cropCanvas(cv){
   const ctx = cv.getContext('2d'); const {width:W, height:H} = cv;
   const d = ctx.getImageData(0,0,W,H).data;
@@ -942,8 +936,8 @@ $('#edDone').onclick = async ()=>{
   try{
     const out = await flatten(D);
     const now = Date.now();
-    const nS = D.items.filter(i=>i.kind==='sign').length, nI = D.items.filter(i=>i.kind==='initial').length;
-    D.events.push({t:now, m:'"'+D.title+'" firmato da '+who()+(nS||nI?' ('+[nS?nS+(nS===1?' firma':' firme'):'', nI?nI+(nI===1?' sigla':' sigle'):''].filter(Boolean).join(', ')+')':'')});
+    const nS = D.items.filter(i=>i.kind==='sign' || i.kind==='initial').length;   // 'initial': documenti creati con versioni precedenti
+    D.events.push({t:now, m:'"'+D.title+'" firmato da '+who()+(nS?' ('+nS+(nS===1?' firma':' firme')+')':'')});
     D.out = out.buffer.slice(out.byteOffset, out.byteOffset+out.byteLength);
     D.status = 'done'; D.updated = now; D.signedAt = now;
     try{ const pj = await loadPdfjs(new Uint8Array(D.out)); D.thumbOut = await renderThumb(pj); pj.destroy(); }catch(_){}
@@ -1137,7 +1131,6 @@ function autoUpdateCheck(){
 function settingsSheet(){
   const s = sheet(`<h2>Impostazioni</h2>
     <div class="small">Nome e cognome</div><input class="fld" id="sName" value="${esc(S.name)}" placeholder="Usato per firme scritte, campo Nome e cronologia">
-    <div class="small">Sigla</div><input class="fld" id="sIni" value="${esc(S.initials)}" placeholder="${esc(initialsOf(S.name)||'Es. AB')}">
     <div class="small">Formato della data</div>
     <select class="fld" id="sFmt"><option value="short">${fmtDate(new Date(),'short')}</option><option value="long">${fmtDate(new Date(),'long')}</option><option value="iso">${fmtDate(new Date(),'iso')}</option></select>
     <label class="ck"><input type="checkbox" id="sStamp" ${S.stamp?'checked':''}> Aggiungi data e ora sotto ogni firma</label>
@@ -1149,7 +1142,7 @@ function settingsSheet(){
     <button data-a="diag">${ICON.dl}Diagnostica prestazioni</button>
     <button data-a="bkexp">${ICON.dl}Esporta backup (firme e testi)</button>
     <button data-a="bkimp">${ICON.file}Importa backup</button>
-    <button data-a="clrsig">${ICON.trash}Elimina firme e sigle salvate (${(SIGS.sign||[]).length+(SIGS.initial||[]).length})</button></div>
+    <button data-a="clrsig">${ICON.trash}Elimina firme salvate (${(SIGS.sign||[]).length})</button></div>
     <p class="small">L'app funziona offline: documenti e firme restano solo su questo dispositivo, nel browser. Se cancelli i dati del browser li perdi, quindi scarica i PDF che ti servono.</p>
     <div class="acts"><button class="btn pri" data-a="ok">Salva</button></div>
     <p class="small" style="text-align:center;margin:14px 0 0">Scanfirma &middot; ${esc(versionLabel())}</p>
@@ -1164,9 +1157,9 @@ function settingsSheet(){
     if (a==='diag'){ diagSheet(); return; }
     if (a==='bkexp'){ await exportBackup(); return; }
     if (a==='bkimp'){ if (await importBackup()){ s.el.parentNode.remove(); settingsSheet(); } return; }
-    if (a==='sigimg'){ await addSigFromImage(); const b = s.el.querySelector('[data-a=clrsig]'); if (b) b.lastChild.textContent = 'Elimina firme e sigle salvate ('+((SIGS.sign||[]).length+(SIGS.initial||[]).length)+')'; return; }
-    if (a==='clrsig'){ if (await confirmBox('Eliminare le firme salvate?','Le firme già inserite nei documenti restano.','Elimina',true)){ SIGS={sign:[],initial:[]}; saveSigs(); toast('Firme salvate eliminate'); } return; }
-    S.name = s.el.querySelector('#sName').value.trim(); S.initials = s.el.querySelector('#sIni').value.trim();
+    if (a==='sigimg'){ await addSigFromImage(); const b = s.el.querySelector('[data-a=clrsig]'); if (b) b.lastChild.textContent = 'Elimina firme salvate ('+(SIGS.sign||[]).length+')'; return; }
+    if (a==='clrsig'){ if (await confirmBox('Eliminare le firme salvate?','Le firme già inserite nei documenti restano.','Elimina',true)){ SIGS={sign:[]}; saveSigs(); toast('Firme salvate eliminate'); } return; }
+    S.name = s.el.querySelector('#sName').value.trim();
     S.dateFmt = s.el.querySelector('#sFmt').value; S.stamp = s.el.querySelector('#sStamp').checked;
     await saveS(); s.el.parentNode.remove(); toast('Impostazioni salvate');
   };
@@ -1178,6 +1171,10 @@ const refreshHome = () => bus.refreshHome();
 export async function initSign(){
   await DB.open();
   try{ S = Object.assign(S, await DB.kget('settings')||{}); SIGS = Object.assign(SIGS, await DB.kget('sigs')||{}); }catch(_){}
+  if (SIGS.initial){                       // versioni precedenti: le sigle salvate diventano firme
+    SIGS.sign = [...(SIGS.sign||[]), ...SIGS.initial.filter(x=>!(SIGS.sign||[]).some(y=>y.src===x.src))];
+    delete SIGS.initial; try{ await saveSigs(); }catch(_){}
+  }
   if (!DB.db) toast('Archivio non disponibile: i documenti non verranno conservati alla chiusura', 4500);
   $('#sortSel').value = S.sort||'recent';
   renderSignHome();

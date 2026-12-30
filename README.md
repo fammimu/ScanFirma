@@ -5,13 +5,13 @@
 Scanner di documenti e firma PDF, **offline** e senza server: tutto resta sul dispositivo.
 Si usa come PWA nel browser e come app Android (una WebView che contiene la stessa PWA).
 
-**Versione attuale: 1.0.12** · la versione appare in *Impostazioni* (nell'app Android anche il numero di build).
+**Versione attuale: 1.0.13** · la versione appare in *Impostazioni* (nell'app Android anche il numero di build).
 
 ## Funzioni
 - **Scansione:** fotocamera o foto dalla galleria, rilevamento automatico dei bordi (OpenCV, anche con luce scarsa o irregolare, con suggerimento torcia), correzione della prospettiva, filtri, esportazione in PDF, JPEG o PNG.
 - **Velocita':** le modifiche (filtri, luminosita', inclinazione, ritaglio) si vedono subito su un'anteprima ridotta; l'immagine a piena risoluzione si prepara in background e all'esportazione. *Impostazioni > Qualita' scansioni*: standard (veloce, pagina fino a 2480 px) o alta (3508 px).
 - **Pagine:** sposta avanti o indietro, duplica, ruota, elimina; **correzione dell'inclinazione** manuale o automatica (Regola > Inclinazione > Auto).
-- **Firma:** disegnata, scritta o da immagine PNG (sfondo trasparente o rimosso in automatico), sigla, testo, nome, data, croce e spunta. Dalla scansione il pulsante *Firma* apre direttamente l'editor; si possono firmare anche PDF e foto importati.
+- **Firma:** disegnata, scritta o da immagine PNG (sfondo trasparente o rimosso in automatico), testo, nome, data, croce e spunta. Dalla scansione il pulsante *Firma* apre direttamente l'editor; si possono firmare anche PDF e foto importati.
 - **Testi salvati:** codice fiscale, data di nascita, indirizzo... con categorie, ricerca e riordino, da inserire nel documento con un tocco.
 - **Lista documenti:** ricerca, ordinamento (recenti, nome, stato), **tocco prolungato per duplicare**, rinomina, condivisione del PDF firmato, cronologia.
 - **Editor:** zoom con i pulsanti +/- e con il pizzico (pinch-to-zoom), annulla/ripeti.
@@ -76,7 +76,7 @@ Alcuni hosting (AlterVista) bloccano l'FTP per Paese: autorizza gli Stati Uniti 
 Apri la cartella in Android Studio e usa *Build > Build APK(s)*, oppure da terminale `./gradlew assembleDebug`.
 Richiede Android 10 (API 29) o superiore.
 
-**Versione:** `versionName` viene dal tag (`v1.0.6` > `1.0.6`), `versionCode` dal numero di esecuzione del workflow. Senza tag vale `1.0.12`.
+**Versione:** `versionName` viene dal tag (`v1.0.6` > `1.0.6`), `versionCode` dal numero di esecuzione del workflow. Senza tag vale `1.0.13`.
 
 ### Release firmata
 1. Crea la chiave sul tuo computer: `bash tools/crea-chiave-release.sh` (serve `keytool`, incluso in Android Studio). Lo script ti guida e prepara i valori per i secret.

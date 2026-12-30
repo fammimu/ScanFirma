@@ -91,6 +91,13 @@ const makePdf = (p) => p.evaluate(async () => {
     const [fc] = await Promise.all([p.waitForEvent('filechooser'), p.click('#modals [data-a=scan]')]);
     await fc.setFiles({ name: 'skew.jpg', mimeType: 'image/jpeg', buffer: jpeg });
     await p.waitForSelector('#view-crop.active', { timeout: 30000 });
+    await p.click('#crop-full');
+    // trascinamento di un angolo col mouse, con testo selezionato: non deve partire il drag&drop del browser
+    await p.evaluate(() => { window.__cancel = 0; document.querySelector('#crop-stage').addEventListener('pointercancel', () => window.__cancel++); const r = document.createRange(); r.selectNodeContents(document.querySelector('#view-crop')); const s = getSelection(); s.removeAllRanges(); s.addRange(r); });
+    const h = await p.locator('#view-crop .handle').first().boundingBox(), hx = h.x + h.width / 2, hy = h.y + h.height / 2;
+    await p.mouse.move(hx, hy); await p.mouse.down(); for (let i = 1; i <= 10; i++) await p.mouse.move(hx + i * 6, hy + i * 6); await p.mouse.up();
+    const h2 = await p.locator('#view-crop .handle').first().boundingBox();
+    ok(await p.evaluate(() => window.__cancel) === 0 && Math.abs(h2.x - h.x - 60) < 4, 'angolo perso durante il trascinamento');
     await p.click('#crop-full'); await p.click('#crop-ok');
     await p.waitForSelector('#view-doc.active');
     await p.waitForFunction(() => document.querySelector('#page-busy').hidden, null, { timeout: 60000 });

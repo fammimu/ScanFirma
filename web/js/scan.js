@@ -994,7 +994,11 @@ function setupCropDrag() {
     loupe.style.top = '10px';
     loupe.style.display = 'block';
   };
+  stage.addEventListener('dragstart', (e) => e.preventDefault());
   stage.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();                      // senza, col mouse il browser puo' avviare il suo drag&drop e togliere la presa
+    window.getSelection()?.removeAllRanges();
     const r = stage.getBoundingClientRect();
     const px = e.clientX - r.left, py = e.clientY - r.top;
     let bestD = 60;
@@ -1016,6 +1020,7 @@ function setupCropDrag() {
   const end = () => { active = -1; loupe.style.display = 'none'; };
   stage.addEventListener('pointerup', end);
   stage.addEventListener('pointercancel', end);
+  stage.addEventListener('lostpointercapture', end);
 }
 
 async function confirmCrop() {

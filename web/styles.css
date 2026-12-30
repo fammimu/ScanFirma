@@ -92,7 +92,8 @@ button:disabled { opacity: .4; cursor: default; }
 /* Ritaglio */
 .bar-dark { display: flex; align-items: center; gap: 10px; padding: calc(10px + var(--safe-t)) 12px 10px; }
 .bar-title { flex: 1; text-align: center; font-weight: 600; }
-.crop-stage { position: relative; flex: 1; margin: 8px 18px; touch-action: none; }
+.crop-stage { position: relative; flex: 1; margin: 8px 18px; touch-action: none; user-select: none; -webkit-user-select: none; }
+.crop-stage * { -webkit-user-drag: none; }
 #crop-canvas { position: absolute; }
 #crop-svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .handle { position: absolute; width: 44px; height: 44px; margin: -22px 0 0 -22px; border-radius: 50%; touch-action: none; }
