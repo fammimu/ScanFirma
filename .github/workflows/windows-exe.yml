@@ -2,9 +2,13 @@ name: Windows EXE portatile
 
 # Compila Scanfirma per Windows (Electron, file unico portatile). I dati (firme, testi, documenti)
 # restano nel file "Scanfirma.dat" accanto all'.exe.
+# Parte da solo come seconda fase della release (android-release.yml); a mano produce solo l'artifact.
 on:
-  push:
-    tags: ['v*.*.*']
+  workflow_call:
+    inputs:
+      tag_name:
+        type: string
+        required: true
   workflow_dispatch:
 
 permissions:
@@ -26,8 +30,10 @@ jobs:
 
       - name: Versione (dal tag, altrimenti quella di package.json)
         working-directory: electron
+        env:
+          TAG: ${{ inputs.tag_name }}
         run: |
-          if [[ "${GITHUB_REF}" =~ ^refs/tags/v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+          if [[ "$TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
             npm version "${BASH_REMATCH[1]}" --no-git-tag-version --allow-same-version
           fi
           node -p "'Versione: ' + require('./package.json').version"
@@ -50,7 +56,8 @@ jobs:
           path: electron/dist/*.exe
 
       - name: Allega alla release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: inputs.tag_name != ''
         uses: softprops/action-gh-release@v3
         with:
+          tag_name: ${{ inputs.tag_name }}
           files: electron/dist/*.exe

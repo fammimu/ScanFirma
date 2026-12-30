@@ -12,7 +12,7 @@ android {
         minSdk = 29
         targetSdk = 34
         // In CI: versionName dal tag (v1.2.3), versionCode dal numero di esecuzione
-        val tag = System.getenv("GITHUB_REF_NAME") ?: ""
+        val tag = System.getenv("RELEASE_TAG") ?: System.getenv("GITHUB_REF_NAME") ?: ""
         versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
         versionName = if (Regex("^v\\d+\\.\\d+\\.\\d+$").matches(tag)) tag.removePrefix("v") else "1.0.14"
     }

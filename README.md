@@ -26,7 +26,7 @@ Sul computer la **fotocamera e' disattivata di default**: si importano immagini 
 
 ### EXE portatile per Windows
 In alternativa alla PWA c'e' un unico `.exe` portatile (Electron, circa 90 MB), senza installazione e utilizzabile offline.
-Si scarica da *Actions > Windows EXE portatile* (artifact `scanfirma-windows-portatile`) o dalla release di un tag `v*.*.*`.
+Si scarica da *Actions > Windows EXE portatile* (artifact `scanfirma-windows-portatile`) o dalla pagina della release, insieme all'APK.
 **Documenti, scansioni, firme, testi e impostazioni stanno in un solo file, `Scanfirma.dat`, accanto all'`.exe`**: per portarli con te copia i due file (ad esempio su una chiavetta), dopo aver chiuso il programma. Dopo una modifica il file viene riscritto quando smetti di usare il programma per qualche secondo o passi ad un'altra finestra (comunque entro un minuto), e sempre alla chiusura, passando da `Scanfirma.dat.tmp`, così un'interruzione non lo rovina. Mentre il programma è aperto (o dopo un arresto anomalo, fino al riavvio) una copia di lavoro sta nella cartella temporanea del PC; chiudendolo viene svuotata. Chi ha la vecchia cartella `ScanfirmaData` trova i dati importati al primo avvio: la cartella non viene toccata e si può eliminare dopo aver controllato.
 Se la cartella non e' scrivibile (ad esempio una chiavetta protetta) i dati vanno in `%APPDATA%\Scanfirma` e l'app lo segnala.
 L'`.exe` non e' firmato digitalmente: al primo avvio Windows SmartScreen mostra "Windows ha protetto il PC": *Ulteriori informazioni > Esegui comunque*.
@@ -49,9 +49,9 @@ Si puo' cambiare da *Impostazioni > Fotocamera* (anche al contrario, per disatti
 |---|---|---|
 | `tests.yml` | push e pull request su `web/` o `tests/` | controlla la sintassi e lancia i test end-to-end |
 | `android-debug.yml` | push | compila l'APK di debug (`ScanFirma_[versione]_debug.apk`), firmato con una chiave fissa del repository |
-| `android-release.yml` | tag `v*.*.*` o avvio manuale | compila l'APK firmato con la tua chiave e lo allega alla release |
+| `android-release.yml` | tag `v*.*.*` o avvio manuale | crea la release con l'APK firmato con la tua chiave e l'`.exe` portatile |
 | `deploy-ftp.yml` | push su `main` che modifica `web/` | carica la PWA sul tuo hosting via FTP |
-| `windows-exe.yml` | tag `v*.*.*` o avvio manuale | compila l'`.exe` portatile per Windows (e lo allega alla release) |
+| `windows-exe.yml` | dentro la release o avvio manuale | compila l'`.exe` portatile per Windows |
 | `build-opencv-mini.yml` | solo avvio manuale | compila un `opencv.js` leggero (core + imgproc) |
 
 ## PWA
@@ -89,7 +89,7 @@ Richiede Android 10 (API 29) o superiore.
    | `ANDROID_KEY_ALIAS` | alias (es. `scanfirma`) |
    | `ANDROID_KEY_PASSWORD` | password della chiave |
 
-3. Pubblica un tag: `git tag v1.0.6 && git push origin v1.0.6`. L'APK firmato viene allegato alla release.
+3. Pubblica un tag: `git tag v1.0.6 && git push origin v1.0.6`. L'APK firmato e l'`.exe` vengono allegati alla release.
 
 Conserva il file `.jks` e le password: servono per **tutti** gli aggiornamenti, e se li perdi non potrai piu' aggiornare l'app installata.
 Un APK di release non si installa sopra uno di debug (chiavi diverse): al primo passaggio serve disinstallare, quindi esporta prima il backup.
