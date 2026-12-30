@@ -6,6 +6,7 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const crypto = require('crypto');
+const util = require('util');
 const { pathToFileURL } = require('url');
 
 // --- dati accanto all'exe: Scanfirma.dat (se la cartella non e' scrivibile, profilo dell'utente) ---
@@ -84,6 +85,7 @@ if (firstInstance && portable) {
 }
 
 // --- scrittura e lettura di Scanfirma.dat per conto della pagina ---
+const write = util.promisify(fs.write), fsync = util.promisify(fs.fsync);
 let ready = false, out = null, closing = false, flushTimer = null, sealed = false;
 const closeOut = () => { if (out !== null) { try { fs.closeSync(out); } catch (_) { /* gia' chiuso */ } out = null; } };
 const sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
@@ -106,12 +108,12 @@ function handleStore() {
     try { const b = Buffer.alloc(length); return b.subarray(0, fs.readSync(fd, b, 0, length, offset)); } finally { fs.closeSync(fd); }
   });
   handle('begin', () => { if (sealed) throw new Error('chiusura in corso'); closeOut(); out = fs.openSync(TMP, 'w'); });
-  handle('chunk', (data) => {
-    for (let o = 0; o < data.length;) o += fs.writeSync(out, data, o, data.length - o);
+  handle('chunk', async (data) => {   // asincrono: l'interfaccia non si blocca su dischi lenti
+    for (let o = 0; o < data.length;) o += (await write(out, data, o, data.length - o)).bytesWritten;
     if (flushTimer) armFlushTimer();
   });
-  handle('commit', (size) => {
-    fs.fsyncSync(out); closeOut();
+  handle('commit', async (size) => {
+    await fsync(out); closeOut();
     if (fs.statSync(TMP).size !== size || !validDat(TMP)) throw new Error('scrittura incompleta (spazio esaurito?)');
     replaceDat();
     if (mode === 'migrate') {

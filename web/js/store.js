@@ -1,6 +1,6 @@
 /* Versione desktop portatile: tutti i dati stanno in un solo file, "Scanfirma.dat", accanto all'exe.
- * Il browser lavora in un profilo temporaneo: all'avvio i dati si caricano dal file, dopo ogni modifica
- * il file viene riscritto per intero. Su Android e PWA questo modulo non fa nulla.
+ * Il browser lavora in un profilo temporaneo: all'avvio i dati si caricano dal file; dopo una modifica
+ * il file viene riscritto per intero appena si smette di usare il programma. Su Android e PWA questo modulo non fa nulla.
  *
  * Formato: "SFDAT1\n" + lunghezza JSON (uint32 LE) + JSON + blocchi binari, uno di seguito all'altro. */
 const MAGIC = 'SFDAT1\n';
@@ -107,13 +107,34 @@ async function load() {
 
 /* ---------- salvataggio automatico ---------- */
 let dirty = false, timer = null, since = 0, running = null, sealed = false, onError = () => {};
+// si salva quando l'utente e' fermo da IDLE ms, o passa ad un'altra finestra; comunque entro MAX ms
+const IDLE = 4000, MAX = 60000;
+let lastInput = 0, held = false;
+function schedule(delay) {
+  clearTimeout(timer);
+  timer = setTimeout(() => {
+    const now = Date.now(), quiet = now - lastInput;
+    if (now - since < MAX && (held || quiet < IDLE)) return schedule(Math.max(500, IDLE - quiet));
+    flush().catch(() => {});
+  }, Math.max(0, Math.min(delay, since + MAX - Date.now())));
+}
 function changed() {
   if (sealed) return;
   dirty = true;
   if (!since) since = Date.now();
-  clearTimeout(timer);
-  // 1,5 s dopo l'ultima modifica, ma mai oltre 10 s dalla prima
-  timer = setTimeout(flush, Math.max(0, Math.min(1500, since + 10000 - Date.now())));
+  schedule(IDLE);
+}
+function watchUser() {
+  const on = (type, fn) => window.addEventListener(type, fn, { capture: true, passive: true });
+  const active = () => { lastInput = Date.now(); };
+  ['keydown', 'wheel', 'input'].forEach((t) => on(t, active));
+  on('pointerdown', () => { held = true; active(); });
+  on('pointermove', (e) => { held = e.buttons > 0; active(); });
+  ['pointerup', 'pointercancel'].forEach((t) => on(t, () => { held = false; active(); }));
+  // finestra ridotta a icona o in secondo piano: momento buono per scrivere
+  const away = () => { held = false; if (dirty) setTimeout(() => flush().catch(() => {}), 500); };
+  window.addEventListener('blur', away);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) away(); });
 }
 async function flush() {
   clearTimeout(timer);
@@ -121,7 +142,7 @@ async function flush() {
   if (!dirty || sealed) return;
   dirty = false; since = 0;
   running = save();
-  try { await running; } catch (e) { dirty = true; onError(e); throw e; } finally { running = null; }
+  try { await running; } catch (e) { dirty = true; since = Date.now(); schedule(30000); onError(e); throw e; } finally { running = null; }
 }
 
 function watch() {
@@ -141,6 +162,7 @@ export async function openStore(report) {
     const mode = await api().mode();             // 'restore' | 'migrate' | 'new' | 'live' (pagina ricaricata)
     if (mode === 'restore') await load();
     watch();
+    watchUser();
     await api().ready();
     api().onFlush(async () => {
       try {
@@ -150,7 +172,7 @@ export async function openStore(report) {
         api().flushed(true, '');
       } catch (e) { api().flushed(false, String(e.message || e)); }
     });
-    if (mode === 'migrate') { changed(); flush().catch(() => {}); }
+    if (mode === 'migrate') { changed(); flush().catch(() => {}); }   // l'importazione si salva subito
     return true;
   } catch (e) {
     console.error(e);
