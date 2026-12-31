@@ -135,7 +135,9 @@ const makePdf = (p) => p.evaluate(async () => {
       const r = await new Promise((res) => { const q = indexedDB.open('scanfirma-scans'); q.onsuccess = () => { const st = q.result.objectStoreNames[0]; const g = q.result.transaction(st).objectStore(st).getAll(); g.onsuccess = () => res(g.result); }; });
       return r.length && r[0].pages.every((x) => x.processed && x.bright === 40);
     }, null, { timeout: 20000, polling: 500 });
-    await p.$eval('#adj-bright', (e) => { e.value = 0; e.dispatchEvent(new Event('input', { bubbles: true })); });
+    await p.$eval('#adj-contrast', (e) => { e.value = 30; e.dispatchEvent(new Event('input', { bubbles: true })); });
+    await p.click('#adj-reset'); await wait(p, 400);
+    for (const id of ['#adj-bright', '#adj-contrast', '#adj-skew']) ok(+(await p.inputValue(id)) === 0, 'non riportato al predefinito: ' + id);
     await p.waitForFunction(() => document.querySelector('#page-busy').hidden, null, { timeout: 15000 }); await wait(p, 400);
   });
 

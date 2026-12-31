@@ -14,7 +14,7 @@ android {
         // In CI: versionName dal tag (v1.2.3), versionCode dal numero di esecuzione
         val tag = System.getenv("RELEASE_TAG") ?: System.getenv("GITHUB_REF_NAME") ?: ""
         versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
-        versionName = if (Regex("^v\\d+\\.\\d+\\.\\d+$").matches(tag)) tag.removePrefix("v") else "1.0.14"
+        versionName = if (Regex("^v\\d+\\.\\d+\\.\\d+$").matches(tag)) tag.removePrefix("v") else "1.0.15"
     }
 
     // Firma release: variabili d'ambiente impostate dal workflow (secrets). Senza, l'APK release resta non firmato.
@@ -37,6 +37,8 @@ android {
             }
         }
     }
+
+    buildFeatures { buildConfig = true }
 
     // La PWA (cartella web/ alla radice) viene inclusa come asset: una sola copia dei sorgenti web
     sourceSets["main"].assets.srcDir("../web")
@@ -63,4 +65,6 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.webkit:webkit:1.11.0")
+    // avviso "Keep Android Open" (Apache 2.0): https://github.com/woheller69/FreeDroidWarn
+    implementation("com.github.woheller69:FreeDroidWarn:V1.14")
 }

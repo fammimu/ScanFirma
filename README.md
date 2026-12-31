@@ -5,7 +5,7 @@
 Scanner di documenti e firma PDF, **offline** e senza server: tutto resta sul dispositivo.
 Si usa come PWA nel browser e come app Android (una WebView che contiene la stessa PWA).
 
-**Versione attuale: 1.0.14** · la versione appare in *Impostazioni* (nell'app Android anche il numero di build).
+**Versione attuale: 1.0.15** · la versione appare in *Impostazioni* (nell'app Android anche il numero di build).
 
 ## Funzioni
 - **Scansione:** fotocamera o foto dalla galleria, rilevamento automatico dei bordi (OpenCV, anche con luce scarsa o irregolare, con suggerimento torcia), correzione della prospettiva, filtri, esportazione in PDF, JPEG o PNG.
@@ -16,6 +16,7 @@ Si usa come PWA nel browser e come app Android (una WebView che contiene la stes
 - **Lista documenti:** ricerca, ordinamento (recenti, nome, stato), **tocco prolungato per duplicare**, rinomina, condivisione del PDF firmato, cronologia.
 - **Editor:** zoom con i pulsanti +/- e con il pizzico (pinch-to-zoom), annulla/ripeti.
 - **Backup:** *Impostazioni > Esporta backup* salva firme, testi e preferenze in un file `.json`; *Importa backup* li ripristina e li unisce a quelli esistenti.
+- **Avviso Android:** al primo avvio e dopo ogni aggiornamento l'app mostra l'avviso di [FreeDroidWarn](https://github.com/woheller69/FreeDroidWarn) (Apache 2.0) sulle restrizioni di Google alle app installate fuori dal Play Store.
 - **Aggiornamenti (app Android):** controllo delle nuove release su GitHub, automatico una volta al giorno o a richiesta da *Impostazioni*. Funziona se le release sono leggibili pubblicamente.
 
 I dati (documenti, firme, testi) restano nel browser o nell'app: cancellare i dati del browser li elimina, quindi usa il backup.
@@ -76,7 +77,7 @@ Alcuni hosting (AlterVista) bloccano l'FTP per Paese: autorizza gli Stati Uniti 
 Apri la cartella in Android Studio e usa *Build > Build APK(s)*, oppure da terminale `./gradlew assembleDebug`.
 Richiede Android 10 (API 29) o superiore.
 
-**Versione:** `versionName` viene dal tag (`v1.0.6` > `1.0.6`), `versionCode` dal numero di esecuzione del workflow. Senza tag vale `1.0.14`.
+**Versione:** `versionName` viene dal tag (`v1.0.6` > `1.0.6`), `versionCode` dal numero di esecuzione del workflow. Senza tag vale `1.0.15`.
 
 ### Release firmata
 1. Crea la chiave sul tuo computer: `bash tools/crea-chiave-release.sh` (serve `keytool`, incluso in Android Studio). Lo script ti guida e prepara i valori per i secret.

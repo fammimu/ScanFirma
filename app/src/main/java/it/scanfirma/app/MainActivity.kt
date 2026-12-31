@@ -26,6 +26,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.webkit.WebViewAssetLoader
+import org.woheller69.freeDroidWarn.FreeDroidWarn
 import java.io.File
 import java.io.OutputStream
 
@@ -140,6 +141,9 @@ class MainActivity : AppCompatActivity() {
 
         if (savedInstanceState != null) web.restoreState(savedInstanceState)
         else web.loadUrl("https://$HOST/assets/index.html")
+
+        // avviso sulle restrizioni di Google alle app fuori dal Play Store: al primo avvio e dopo ogni aggiornamento
+        FreeDroidWarn.showWarningOnUpgrade(this, BuildConfig.VERSION_CODE)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {

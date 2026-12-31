@@ -108,7 +108,7 @@ export function applyCamMode() {
 }
 
 /** Versione della PWA (nell'app Android si mostra invece quella dell'APK) */
-export const WEB_VERSION = '1.0.14';
+export const WEB_VERSION = '1.0.15';
 export function versionLabel() {
   try { if (nativeApp()) return 'Versione ' + window.AndroidBridge.appVersion(); } catch (_) { /* ignora */ }
   if (desktopApp()) return 'Versione desktop ' + (window.ScanfirmaDesktop.version || WEB_VERSION) + (window.ScanfirmaDesktop.portable ? ' portatile' : '');

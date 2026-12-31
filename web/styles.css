@@ -130,6 +130,7 @@ button:disabled { opacity: .4; cursor: default; }
 .filter.on canvas { border-color: var(--accent); }
 .adjust { background: var(--card); padding: 6px 16px; display: grid; gap: 6px; font-size: 13px; color: var(--muted); }
 .adjust label { display: grid; grid-template-columns: 90px 1fr; align-items: center; }
+.adj-reset { justify-self: end; padding: 3px 12px; font: inherit; color: var(--accent); background: none; border: 1px solid var(--line); border-radius: 999px; }
 input[type=range] { width: 100%; accent-color: var(--accent); }
 .doc-tools { background: var(--card); padding-bottom: 6px; }
 .strip { display: flex; gap: 8px; overflow-x: auto; padding: 8px 12px calc(10px + var(--safe-b)); background: var(--card);

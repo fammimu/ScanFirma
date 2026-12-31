@@ -1376,6 +1376,12 @@ function bind() {
     clearTimeout(adjT); adjT = setTimeout(refreshPage, 220);
   };
   $('#adj-skew').oninput = () => setSkew(+$('#adj-skew').value);
+  $('#adj-reset').onclick = () => {          // luminosita', contrasto e inclinazione tornano a zero; il filtro resta
+    const p = state.doc.pages[state.pageIdx];
+    if (!p.bright && !p.contrast && !p.skew) return;
+    p.bright = 0; p.contrast = 0; p.skew = 0; p.dirty = true;
+    clearTimeout(adjT); refreshPage(); saveDocSoon();
+  };
   $('#adj-auto').onclick = async () => {
     const p = state.doc.pages[state.pageIdx];
     busy(true, 'Analisi inclinazione');
